@@ -1,0 +1,163 @@
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use crate::error::{AppError, AppResult};
+use crate::ffmpeg::{concat, locate::FFMPEG};
+use crate::types::Mp4Quality;
+
+/// 使用 `trim` filter 在视频图内部精确切段 — 完全避开 seek 在 GOP 边界吐半解码黑帧的问题。
+/// 配合 input seek 到 start 前 5s 做 decoder 预热，长视频也不至于从视频头慢慢解码。
+pub fn export_mp4(
+    source: &str,
+    start: f64,
+    end: f64,
+    width: u32,
+    quality: Mp4Quality,
+    include_audio: bool,
+    out_path: &Path,
+) -> AppResult<()> {
+    let (crf, preset) = quality_params(quality);
+
+    let pre_roll = 5.0_f64;
+    let head = (start - pre_roll).max(0.0);
+    let trim_start = start - head;
+    let trim_end = end - head;
+
+    let filter_complex = if include_audio {
+        format!(
+            "[0:v]trim={ts}:{te},setpts=PTS-STARTPTS,scale={w}:-2:flags=lanczos[v];[0:a]atrim={ts}:{te},asetpts=PTS-STARTPTS[a]",
+            ts = format_time(trim_start),
+            te = format_time(trim_end),
+            w = width,
+        )
+    } else {
+        format!(
+            "[0:v]trim={ts}:{te},setpts=PTS-STARTPTS,scale={w}:-2:flags=lanczos[v]",
+            ts = format_time(trim_start),
+            te = format_time(trim_end),
+            w = width,
+        )
+    };
+
+    let mut args: Vec<String> = vec![
+        "-hide_banner".into(),
+        "-loglevel".into(),
+        "error".into(),
+        "-y".into(),
+        "-hwaccel".into(),
+        "none".into(),
+        "-fflags".into(),
+        "+genpts+discardcorrupt".into(),
+        "-ss".into(),
+        format_time(head),
+        "-i".into(),
+        source.into(),
+        "-filter_complex".into(),
+        filter_complex,
+        "-map".into(),
+        "[v]".into(),
+    ];
+
+    if include_audio {
+        args.push("-map".into());
+        args.push("[a]".into());
+    } else {
+        args.push("-an".into());
+    }
+
+    args.extend([
+        "-c:v".into(),
+        "libx264".into(),
+        "-crf".into(),
+        crf.to_string(),
+        "-preset".into(),
+        preset.into(),
+        "-pix_fmt".into(),
+        "yuv420p".into(),
+        "-movflags".into(),
+        "+faststart".into(),
+    ]);
+
+    if include_audio {
+        args.push("-c:a".into());
+        args.push("aac".into());
+        args.push("-b:a".into());
+        args.push("192k".into());
+    }
+
+    let out_path_str = out_path
+        .to_str()
+        .ok_or_else(|| AppError::Invalid(format!("输出路径含非法字符: {out_path:?}")))?;
+    args.push(out_path_str.into());
+
+    log::info!("ffmpeg mp4: {}", args.join(" "));
+    let result = Command::new(&*FFMPEG)
+        .args(&args)
+        .output()
+        .map_err(|e| AppError::Ffmpeg(format!("启动失败: {e}")))?;
+
+    if !result.status.success() {
+        return Err(AppError::Ffmpeg(format!(
+            "MP4 编码失败: {}",
+            String::from_utf8_lossy(&result.stderr)
+        )));
+    }
+    Ok(())
+}
+
+pub fn export_mp4_segments(
+    source: &str,
+    ranges: &[(f64, f64)],
+    width: u32,
+    quality: Mp4Quality,
+    include_audio: bool,
+    out_path: &Path,
+) -> AppResult<()> {
+    if ranges.is_empty() {
+        return Err(AppError::Invalid("没有可合并的片段".into()));
+    }
+
+    let mut temp_segments = Vec::<PathBuf>::with_capacity(ranges.len());
+    let result = (|| {
+        for (start, end) in ranges {
+            let temp_seg = tmp_segment_path();
+            let export_result = export_mp4(
+                source,
+                *start,
+                *end,
+                width,
+                quality,
+                include_audio,
+                &temp_seg,
+            );
+            if export_result.is_err() {
+                let _ = std::fs::remove_file(&temp_seg);
+            }
+            export_result?;
+            temp_segments.push(temp_seg);
+        }
+
+        concat::concat_mp4_files(&temp_segments, out_path)
+    })();
+
+    for temp in &temp_segments {
+        let _ = std::fs::remove_file(temp);
+    }
+    result
+}
+
+fn quality_params(q: Mp4Quality) -> (u32, &'static str) {
+    match q {
+        Mp4Quality::High => (18, "slow"),
+        Mp4Quality::Standard => (23, "medium"),
+        Mp4Quality::Small => (28, "medium"),
+    }
+}
+
+fn format_time(sec: f64) -> String {
+    format!("{sec:.3}")
+}
+
+fn tmp_segment_path() -> PathBuf {
+    std::env::temp_dir().join(format!("gifcut-mp4-seg-{}.mp4", uuid::Uuid::new_v4()))
+}
