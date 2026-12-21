@@ -20,15 +20,6 @@ pub async fn export_shot_images(
 }
 
 #[tauri::command]
-pub async fn delete_captured_file(path: String) -> Result<(), String> {
-    let p = Path::new(&path);
-    if !p.exists() {
-        return Ok(());
-    }
-    std::fs::remove_file(p).map_err(|e| format!("删除失败: {e}"))
-}
-
-#[tauri::command]
 pub async fn save_single_frame(
     source_path: String,
     time_seconds: f64,

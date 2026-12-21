@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::{AppError, AppResult};
 use crate::ffmpeg::locate::{FFMPEG, FFPROBE};
 
-const CACHE_VERSION: &str = "h264-muted-1280-v1";
+const CACHE_VERSION: &str = "h264-aac-1280-v2";
 static PREVIEW_LOCKS: Lazy<Mutex<HashMap<PathBuf, Weak<Mutex<()>>>>> =
     Lazy::new(|| Mutex::new(HashMap::new()));
 
@@ -20,6 +20,15 @@ pub struct VideoPreview {
     pub path: String,
     pub duration_seconds: f64,
     pub converted: bool,
+    pub clock: FrameClock,
+    pub has_audio: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct FrameClock {
+    fps: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    times: Option<Vec<f64>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -35,6 +44,7 @@ struct ProbeStream {
     codec_type: Option<String>,
     codec_name: Option<String>,
     pix_fmt: Option<String>,
+    avg_frame_rate: Option<String>,
     width: Option<u32>,
     height: Option<u32>,
     duration: Option<String>,
@@ -54,6 +64,8 @@ struct ProbeFormat {
 
 struct VideoInfo {
     stream_index: u32,
+    fps: f64,
+    has_audio: bool,
     codec: String,
     pixel_format: String,
     width: u32,
@@ -97,7 +109,12 @@ pub fn prepare(source: &Path, cache_dir: &Path, force_transcode: bool) -> AppRes
         .args([
             "-map",
             &format!("0:{}", info.stream_index),
-            "-an",
+            "-map",
+            "0:a:0?",
+            "-c:a",
+            "aac",
+            "-ac",
+            "2",
             "-sn",
             "-dn",
             "-vf",
@@ -142,7 +159,51 @@ fn preview_result(path: &Path, info: &VideoInfo, converted: bool) -> VideoPrevie
         path: path.to_string_lossy().into_owned(),
         duration_seconds: info.duration_seconds,
         converted,
+        has_audio: info.has_audio,
+        clock: FrameClock {
+            fps: info.fps,
+            times: frame_times(path, info),
+        },
     }
+}
+
+// Presentation order can differ from decode order. Bound indexing cost on long files.
+fn frame_times(path: &Path, info: &VideoInfo) -> Option<Vec<f64>> {
+    if info.duration_seconds * info.fps > 90_000.0 || path.metadata().ok()?.len() > 1 << 30 {
+        return None;
+    }
+    let output = Command::new(&*FFPROBE)
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "V:0",
+            "-read_intervals",
+            "%+#100001",
+            "-show_entries",
+            "packet=pts_time",
+            "-of",
+            "csv=p=0",
+        ])
+        .arg(path)
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let mut times: Vec<f64> = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| line.split(',').next()?.parse::<f64>().ok())
+        .filter(|t| t.is_finite())
+        .collect();
+    if !(2..=100_000).contains(&times.len()) {
+        return None;
+    }
+    times.sort_by(f64::total_cmp);
+    times.dedup();
+    let first = times[0];
+    times.iter_mut().for_each(|t| *t -= first);
+    Some(times)
 }
 
 fn preview_lock(path: &Path) -> Arc<Mutex<()>> {
@@ -164,7 +225,7 @@ fn read_video_info(source: &Path) -> AppResult<VideoInfo> {
             "-v",
             "error",
             "-show_entries",
-            "stream=index,codec_type,codec_name,pix_fmt,width,height,duration:stream_disposition=attached_pic:format=format_name,duration",
+            "stream=index,codec_type,codec_name,pix_fmt,width,height,duration,avg_frame_rate:stream_disposition=attached_pic:format=format_name,duration",
             "-of",
             "json",
         ])
@@ -202,6 +263,17 @@ fn parse_video_info(json: &[u8]) -> AppResult<VideoInfo> {
         .ok_or_else(|| AppError::Invalid("无法获取有效的视频时长".into()))?;
     Ok(VideoInfo {
         stream_index: stream.index,
+        has_audio: probe
+            .streams
+            .iter()
+            .any(|s| s.codec_type.as_deref() == Some("audio")),
+        fps: stream
+            .avg_frame_rate
+            .as_deref()
+            .and_then(|rate| rate.split_once('/'))
+            .and_then(|(n, d)| Some(n.parse::<f64>().ok()? / d.parse::<f64>().ok()?))
+            .filter(|fps| fps.is_finite() && *fps > 0.0)
+            .unwrap_or(30.0),
         codec: stream.codec_name.clone().unwrap_or_default(),
         pixel_format: stream.pix_fmt.clone().unwrap_or_default(),
         width: stream.width.unwrap_or(0),
@@ -364,6 +436,12 @@ mod tests {
         let before = std::fs::metadata(output).unwrap().modified().unwrap();
         let info = read_video_info(output).unwrap();
         assert_eq!(info.codec, "h264");
+        assert_eq!(result.has_audio, info.has_audio);
+        assert!(result.clock.fps > 0.0);
+        if let Some(times) = &result.clock.times {
+            assert_eq!(times[0], 0.0);
+            assert!(times.windows(2).all(|pair| pair[0] < pair[1]));
+        }
         assert_eq!(info.pixel_format, "yuv420p");
         assert!(info.width <= 1280);
         assert!((info.duration_seconds - result.duration_seconds).abs() < 0.2);

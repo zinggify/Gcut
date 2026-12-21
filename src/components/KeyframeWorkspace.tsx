@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
-import { Trash2, Play, Pause, Sparkles, Download } from 'lucide-react';
+import { useMediaKeys } from '../state/useMediaKeys';
+import { stepFrame, frameAt, nearestFrame } from '../lib/frames';
+import { X, Play, Pause, Sparkles, Download, StepBack, StepForward } from 'lucide-react';
 import { isBrowser } from '../lib/runtime';
-import { downloadWebCaptures } from '../lib/webMedia';
+import type { WebSaveDestination } from '../lib/webDownload';
+import { downloadWebCaptures, webDeleteCapturedFile } from '../lib/webMedia';
 import type { Action, State } from '../state/useVideoToolState';
 import {
   saveSingleFrame,
   toAssetUrl,
   detectVideoShots,
   exportShotImages,
-  deleteCapturedFile,
 } from '../lib/tauri';
 import { formatSeconds, basename, formatDetectionProgress } from '../lib/format';
 import { PreviewStatus } from './PreviewStatus';
@@ -18,9 +20,10 @@ interface Props {
   state: State;
   dispatch: React.Dispatch<Action>;
   onPreviewError: () => void;
+  webFolder?: WebSaveDestination;
 }
 
-export function KeyframeWorkspace({ active, state, dispatch, onPreviewError }: Props) {
+export function KeyframeWorkspace({ active, state, dispatch, onPreviewError, webFolder }: Props) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const trackRef = useRef<HTMLDivElement | null>(null);
   const autoTriggeredRef = useRef<string | null>(null);
@@ -36,9 +39,18 @@ export function KeyframeWorkspace({ active, state, dispatch, onPreviewError }: P
   useEffect(() => () => { ++captureGeneration.current; }, []);
 
   useEffect(() => {
-    setCurrentTime(0);
-    setPlaying(false);
-  }, [active, videoUrl]);
+    const video = videoRef.current;
+    if (!active || !video) return;
+    const restore = () => {
+      video.pause();
+      video.currentTime = state.resumeTime ?? 0;
+      setCurrentTime(video.currentTime);
+      setPlaying(false);
+    };
+    if (video.readyState >= 1) restore();
+    else video.addEventListener('loadedmetadata', restore, { once: true });
+    return () => video.removeEventListener('loadedmetadata', restore);
+  }, [active, videoUrl, state.resumeTime]);
 
   // 监听视频时间更新
   useEffect(() => {
@@ -65,13 +77,15 @@ export function KeyframeWorkspace({ active, state, dispatch, onPreviewError }: P
     if (!track) return null;
     const rect = track.getBoundingClientRect();
     const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
-    return ratio * totalDur;
+    return Math.min(stepFrame(state.clock, totalDur, -1, totalDur), nearestFrame(state.clock, ratio * totalDur, totalDur));
   };
 
   const seekTo = (sec: number) => {
     const v = videoRef.current;
     if (!v) return;
-    v.currentTime = Math.max(0, Math.min(totalDur - 0.001, sec));
+    const at = Math.max(0, Math.min(stepFrame(state.clock, totalDur, -1, totalDur), sec));
+    v.currentTime = at;
+    setCurrentTime(at);
   };
 
   const onTrackMouseDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -124,7 +138,7 @@ export function KeyframeWorkspace({ active, state, dispatch, onPreviewError }: P
         quality: state.image.quality,
       });
       if (generation !== captureGeneration.current) {
-        if (isBrowser) await deleteCapturedFile(path);
+        if (isBrowser) await webDeleteCapturedFile(path);
         return;
       }
       dispatch({ type: 'addCaptured', frames: [{ id: path, timeSeconds: sec, path }] });
@@ -171,51 +185,27 @@ export function KeyframeWorkspace({ active, state, dispatch, onPreviewError }: P
     else v.pause();
   };
 
-  // 当前时间点截图（顶部按钮）
-  const captureCurrent = () => void captureAt(videoRef.current?.currentTime ?? currentTime);
+  const currentFrame = () => frameAt(state.clock, videoRef.current?.currentTime ?? currentTime);
+  const captureCurrent = () => void captureAt(currentFrame());
+  const step = (delta: -1 | 1) => {
+    videoRef.current?.pause();
+    seekTo(stepFrame(state.clock, currentFrame(), delta, totalDur));
+  };
+  useMediaKeys({ enabled: active && !!videoUrl, toggle: togglePlay, action: captureCurrent, step });
 
-  // 删除单张（同时删磁盘文件）
-  const removeOne = async (id: string, path: string) => {
-    try {
-      await deleteCapturedFile(path);
-    } catch (e) {
-      dispatch({
-        type: 'toast',
-        kind: 'error',
-        text: `文件删除失败：${String(e)}`,
-      });
-      // 即使删文件失败也从列表移除（避免幽灵条目）
-    }
+  // Desktop captures are already saved. Only release the browser's staged object URLs.
+  const removeOne = (id: string, path: string) => {
+    if (isBrowser) void webDeleteCapturedFile(path);
     dispatch({ type: 'removeCaptured', id });
   };
 
-  // 清空所有（同时删所有磁盘文件）
-  const clearAll = async () => {
-    const generation = captureGeneration.current;
-    const toDelete = [...capturedFrames];
-    let failed = 0;
-    for (const f of toDelete) {
-      try {
-        await deleteCapturedFile(f.path);
-      } catch {
-        failed += 1;
-      }
-    }
-    if (generation !== captureGeneration.current) return;
+  const clearAll = () => {
+    if (isBrowser) capturedFrames.forEach(f => void webDeleteCapturedFile(f.path));
     dispatch({ type: 'clearCaptured' });
-    if (failed > 0) {
-      dispatch({
-        type: 'toast',
-        kind: 'error',
-        text: `已清空，${failed} 个文件删除失败`,
-      });
-    } else if (toDelete.length > 0) {
-      dispatch({
-        type: 'toast',
-        kind: 'success',
-        text: isBrowser ? `已移除 ${toDelete.length} 张截图` : `已清空并删除 ${toDelete.length} 个文件`,
-      });
-    }
+    dispatch({
+      type: 'toast', kind: 'success',
+      text: isBrowser ? '截图列表已清空' : '截图列表已清空，磁盘文件已保留',
+    });
   };
 
   // 自动截取：跑场景检测 → 每段挑最具代表性的一帧 → 全部加到左侧
@@ -303,11 +293,11 @@ export function KeyframeWorkspace({ active, state, dispatch, onPreviewError }: P
           {capturedFrames.length > 0 && (
             <button
               onClick={() => void clearAll()}
-              disabled={autoBusy || manualBusy}
+              disabled={autoBusy || manualBusy || state.exporting}
               style={{ padding: '2px 8px', fontSize: 11 }}
-              title={isBrowser ? '清空截图列表' : '清空列表并删除所有文件'}
+              title={isBrowser ? '清空截图列表' : '清空列表，保留磁盘文件'}
             >
-              清空
+              清空列表
             </button>
           )}
         </div>
@@ -335,7 +325,7 @@ export function KeyframeWorkspace({ active, state, dispatch, onPreviewError }: P
                   </div>
                 </div>
                 <div className="captured-actions">
-                  {isBrowser && <button onClick={() => downloadWebCaptures([f.path]).catch((e) => dispatch({ type: 'toast', kind: 'error', text: String(e) }))} title="下载这张图片"><Download size={12} /></button>}
+                  {isBrowser && <button onClick={() => downloadWebCaptures([f.path], webFolder).catch((e) => dispatch({ type: 'toast', kind: 'error', text: String(e) }))} title="下载这张图片"><Download size={12} /></button>}
                   <button
                     onClick={() => seekTo(f.timeSeconds)}
                     title="跳转到该时间"
@@ -345,11 +335,11 @@ export function KeyframeWorkspace({ active, state, dispatch, onPreviewError }: P
                   </button>
                   <button
                     onClick={() => void removeOne(f.id, f.path)}
-                    disabled={autoBusy}
-                    title={isBrowser ? '从截图列表移除' : '删除（连同磁盘文件）'}
+                    disabled={autoBusy || state.exporting}
+                    title={isBrowser ? '从截图列表移除' : '从截图列表移除，保留磁盘文件'}
                     style={{ padding: '3px 6px', fontSize: 11 }}
                   >
-                    <Trash2 size={11} />
+                    <X size={12} />
                   </button>
                 </div>
               </div>
@@ -360,16 +350,18 @@ export function KeyframeWorkspace({ active, state, dispatch, onPreviewError }: P
 
       <div className="keyframe-player">
         <div className="player-stage">
-          <video key={videoUrl} ref={videoRef} src={videoUrl} preload="auto" muted playsInline onError={onPreviewError} />
+          <video data-playhead key={videoUrl} ref={videoRef} src={videoUrl} preload="auto" muted playsInline onError={onPreviewError} />
           <PreviewStatus state={state} />
         </div>
         <div className="player-controls">
-          <button onClick={togglePlay} className="primary" style={{ padding: '4px 12px' }}>
+          <button title="上一帧 (←)" onClick={() => step(-1)}><StepBack size={15} /></button>
+          <button onClick={togglePlay} title="播放 / 暂停 (空格)">
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
               {playing ? <Pause size={12} /> : <Play size={12} />}
               {playing ? '暂停' : '播放'}
             </span>
           </button>
+          <button title="下一帧 (→)" onClick={() => step(1)}><StepForward size={15} /></button>
           <span className="time-readout">
             {formatSeconds(currentTime)} / {formatSeconds(totalDur)}
           </span>
@@ -382,12 +374,9 @@ export function KeyframeWorkspace({ active, state, dispatch, onPreviewError }: P
                 : '自动截取'}
             </span>
           </button>
-          <button onClick={captureCurrent} disabled={manualBusy}>
-            截取当前帧
+          <button className="primary" onClick={captureCurrent} disabled={manualBusy} title="截取当前帧 (S)">
+            截取当前帧 <kbd>S</kbd>
           </button>
-          <span style={{ color: 'var(--text-2)', fontSize: 11 }}>
-            或时间轴右键
-          </span>
         </div>
         <div
           ref={trackRef}

@@ -5,6 +5,12 @@ use crate::error::{AppError, AppResult};
 use crate::ffmpeg::{concat, locate::FFMPEG};
 use crate::types::Mp4Quality;
 
+enum Audio {
+    Off,
+    Aac,
+    Pcm,
+}
+
 /// 使用 `trim` filter 在视频图内部精确切段 — 完全避开 seek 在 GOP 边界吐半解码黑帧的问题。
 /// 配合 input seek 到 start 前 5s 做 decoder 预热，长视频也不至于从视频头慢慢解码。
 pub fn export_mp4(
@@ -17,6 +23,25 @@ pub fn export_mp4(
     reverse: bool,
     out_path: &Path,
 ) -> AppResult<()> {
+    let audio = if include_audio {
+        Audio::Aac
+    } else {
+        Audio::Off
+    };
+    encode_segment(source, start, end, width, quality, audio, reverse, out_path)
+}
+
+fn encode_segment(
+    source: &str,
+    start: f64,
+    end: f64,
+    width: u32,
+    quality: Mp4Quality,
+    audio: Audio,
+    reverse: bool,
+    out_path: &Path,
+) -> AppResult<()> {
+    let include_audio = !matches!(audio, Audio::Off);
     let (crf, preset) = quality_params(quality);
 
     let pre_roll = 5.0_f64;
@@ -92,11 +117,10 @@ pub fn export_mp4(
         "+faststart".into(),
     ]);
 
-    if include_audio {
-        args.push("-c:a".into());
-        args.push("aac".into());
-        args.push("-b:a".into());
-        args.push("192k".into());
+    match audio {
+        Audio::Aac => args.extend(["-c:a".into(), "aac".into(), "-b:a".into(), "192k".into()]),
+        Audio::Pcm => args.extend(["-c:a".into(), "pcm_s16le".into()]),
+        Audio::Off => {}
     }
 
     let out_path_str = out_path
@@ -132,17 +156,35 @@ pub fn export_mp4_segments(
         return Err(AppError::Invalid("没有可合并的片段".into()));
     }
 
+    if let [(start, end)] = ranges {
+        return export_mp4(
+            source,
+            *start,
+            *end,
+            width,
+            quality,
+            include_audio,
+            reverse,
+            out_path,
+        );
+    }
     let mut temp_segments = Vec::<PathBuf>::with_capacity(ranges.len());
     let result = (|| {
         for (start, end) in ranges {
             let temp_seg = tmp_segment_path();
-            let export_result = export_mp4(
+            // Keep each cut sample-accurate. Independent AAC encoders insert
+            // priming and padding at every splice, even in a gapless MP4 timeline.
+            let export_result = encode_segment(
                 source,
                 *start,
                 *end,
                 width,
                 quality,
-                include_audio,
+                if include_audio {
+                    Audio::Pcm
+                } else {
+                    Audio::Off
+                },
                 reverse,
                 &temp_seg,
             );
@@ -158,7 +200,7 @@ pub fn export_mp4_segments(
             temp_segments.reverse();
         }
 
-        concat::concat_mp4_files(&temp_segments, out_path)
+        concat::concat_segments(&temp_segments, out_path)
     })();
 
     for temp in &temp_segments {
@@ -176,9 +218,9 @@ fn quality_params(q: Mp4Quality) -> (u32, &'static str) {
 }
 
 fn format_time(sec: f64) -> String {
-    format!("{sec:.3}")
+    format!("{sec:.6}")
 }
 
 fn tmp_segment_path() -> PathBuf {
-    std::env::temp_dir().join(format!("gifcut-mp4-seg-{}.mp4", uuid::Uuid::new_v4()))
+    std::env::temp_dir().join(format!("gifcut-mp4-seg-{}.mov", uuid::Uuid::new_v4()))
 }

@@ -1,11 +1,10 @@
 import type { WebDetectProgress } from './lib/webMedia';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { TopBar } from './components/TopBar';
 import { StatusBar } from './components/StatusBar';
 import { ExportPanel } from './components/ExportPanel';
-import { ShotList } from './components/ShotList';
 import { ShotEditor } from './components/ShotEditor';
 import { KeyframeWorkspace } from './components/KeyframeWorkspace';
 import { WebStart } from './components/WebStart';
@@ -19,7 +18,6 @@ import {
   selectOutputDir,
   detectVideoShots,
   exportShotSegments,
-  exportShotImages,
   prepareVideoPreview,
   toAssetUrl,
 } from './lib/tauri';
@@ -27,15 +25,9 @@ import type {
   DetectMode,
   ExportProgressPayload,
   ExportRequest,
-  ExportImagesRequest,
 } from './types';
 
 const VIDEO_EXTS = ['mp4', 'mov', 'm4v', 'mkv', 'webm', 'avi'];
-const INTERNAL_SHOT_DRAG_KEY = '__gcutInternalShotDrag';
-
-type WindowWithInternalDrag = Window & {
-  [INTERNAL_SHOT_DRAG_KEY]?: boolean;
-};
 
 function isVideoFile(p: string): boolean {
   const dot = p.lastIndexOf('.');
@@ -44,15 +36,10 @@ function isVideoFile(p: string): boolean {
   return VIDEO_EXTS.includes(ext);
 }
 
-function isInternalShotDragActive(): boolean {
-  return (
-    typeof window !== 'undefined' &&
-    Boolean((window as WindowWithInternalDrag)[INTERNAL_SHOT_DRAG_KEY])
-  );
-}
-
 export function VideoTool() {
   const [state, dispatch] = useVideoToolState();
+  const [webFolder, setWebFolder] = useState<Extract<WebSaveDestination, { kind: 'folder' }>>();
+  const workspace = useRef<HTMLDivElement>(null);
   const sourceGeneration = useRef(0);
   const detectionGeneration = useRef(0);
   const fallbackGeneration = useRef(-1);
@@ -107,13 +94,8 @@ export function VideoTool() {
 
   // Tauri 文件拖拽
   useEffect(() => {
-    if (isBrowser) return;
+    if (isBrowser || state.exporting) return;
     const unlisten = getCurrentWebview().onDragDropEvent((event) => {
-      if (isInternalShotDragActive()) {
-        dispatch({ type: 'setDragActive', v: false });
-        return;
-      }
-
       if (event.payload.type === 'enter' || event.payload.type === 'over') {
         dispatch({ type: 'setDragActive', v: true });
       } else if (event.payload.type === 'leave') {
@@ -137,7 +119,7 @@ export function VideoTool() {
       unlisten.then((fn) => fn()).catch(() => {});
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state.detectMode]);
+  }, [state.detectMode, state.exporting]);
 
   const preparePreview = async (path: string, generation: number, force = false) => {
     try {
@@ -148,6 +130,8 @@ export function VideoTool() {
         url: toAssetUrl(preview.path),
         duration: preview.durationSeconds,
         converted: preview.converted,
+        clock: preview.clock,
+        hasAudio: preview.hasAudio,
       });
     } catch (e) {
       if (generation === sourceGeneration.current) {
@@ -156,11 +140,13 @@ export function VideoTool() {
     }
   };
 
-  const detectShots = async (path: string, mode: DetectMode) => {
+  const detectShots = async (path: string, mode: DetectMode, preview?: Promise<void>) => {
     const generation = ++detectionGeneration.current;
     dispatch({ type: 'detectStart' });
     try {
       const shots = await detectVideoShots(path, mode);
+      // Scan in parallel, then align automatic cuts with the preview's frame index.
+      await preview;
       if (generation === detectionGeneration.current) dispatch({ type: 'detectSuccess', shots });
     } catch (e) {
       if (generation === detectionGeneration.current) dispatch({ type: 'detectFail', error: String(e) });
@@ -171,10 +157,8 @@ export function VideoTool() {
     const generation = ++sourceGeneration.current;
     ++detectionGeneration.current;
     dispatch({ type: 'setSource', path });
-    await Promise.all([
-      preparePreview(path, generation),
-      mode === 'scene' ? detectShots(path, mode) : Promise.resolve(),
-    ]);
+    const preview = preparePreview(path, generation);
+    await Promise.all([preview, mode === 'scene' && detectShots(path, mode, preview)]);
   };
 
   const onPreviewError = () => {
@@ -222,15 +206,35 @@ export function VideoTool() {
 
   const onChangeDetectMode = async (mode: DetectMode) => {
     if (mode === state.detectMode && !state.detectError) return;
-    dispatch({ type: 'setDetectMode', mode });
+    // Read the live player before React unmounts it. The timeupdate event trails playback.
+    const player = workspace.current?.querySelector<HTMLVideoElement>('video[data-playhead]');
+    const time = player && player.readyState >= 1 ? player.currentTime :
+      state.shots.find(s => s.id === state.activeShotId)?.startSeconds ?? state.resumeTime;
+    dispatch({ type: 'setDetectMode', mode, time });
     if (state.sourcePath && mode === 'scene' && !state.detecting && state.shots.length === 0) {
       await detectShots(state.sourcePath, mode);
     }
   };
 
   const onPickOutputDir = async () => {
+    if (isBrowser) {
+      try {
+        const folder = await prepareWebDestination(true);
+        if (folder.kind === 'folder') {
+          setWebFolder(folder);
+          dispatch({ type: 'toast', kind: 'info', text: '将保存到「' + folder.directory.name + '」的子文件夹' });
+        } else {
+          dispatch({ type: 'toast', kind: 'info', text: '当前浏览器不支持选择目录，可使用默认下载。' });
+        }
+      } catch (error) {
+        if (!(error instanceof DOMException && error.name === 'AbortError'))
+          dispatch({ type: 'toast', kind: 'error', text: String(error) });
+      }
+      return null;
+    }
     const dir = await selectOutputDir();
     if (dir) dispatch({ type: 'setOutputDir', dir });
+    return dir;
   };
 
   const saveInBrowser = async (
@@ -241,7 +245,8 @@ export function VideoTool() {
     folderReceipt.current = null;
     try {
       // Permission prompts need the original click, before an encoder or lazy module loads.
-      const destination = await prepareWebDestination(total > 1);
+      const destination = webFolder ?? await prepareWebDestination(total > 1);
+      if (destination.kind === 'folder') setWebFolder(destination);
       const result = await write(destination);
       const receipt = folderReceipt.current as { folderName: string; count: number } | null;
       let notice = '未生成可保存的文件';
@@ -260,7 +265,9 @@ export function VideoTool() {
   };
 
   const onExport = async () => {
-    if (!state.sourcePath || !state.outputDir || state.exporting) return;
+    if (!state.sourcePath || state.exporting) return;
+    const outputDir = state.outputDir ?? await onPickOutputDir();
+    if (!outputDir) return;
     if (isBrowser && state.detectMode === 'keyframe') {
       const paths = state.capturedFrames.map((frame) => frame.path);
       if (!paths.length) return;
@@ -279,26 +286,6 @@ export function VideoTool() {
       endSeconds: s.endSeconds,
     }));
 
-    // 关键帧模式 → 每段一张图片
-    if (state.detectMode === 'keyframe') {
-      dispatch({ type: 'exportStart', total: selected.length });
-      const request: ExportImagesRequest = {
-        sourcePath: state.sourcePath,
-        outputDir: state.outputDir,
-        width: state.imageWidth,
-        format: state.image.format,
-        quality: state.image.quality,
-        segments,
-      };
-      try {
-        const result = await exportShotImages(request);
-        dispatch({ type: 'exportImagesDone', result });
-      } catch (e) {
-        dispatch({ type: 'exportFail', error: String(e) });
-      }
-      return;
-    }
-
     // 场景变化模式 → GIF/MP4 段
     const formats: ExportRequest['formats'] = [];
     if (state.formats.gif) formats.push('gif');
@@ -310,12 +297,12 @@ export function VideoTool() {
       : selected.length * formats.length;
     const request: ExportRequest = {
       sourcePath: state.sourcePath,
-      outputDir: state.outputDir,
+      outputDir,
       outputWidth: state.outputWidth,
       reverse: state.reverse,
       formats,
       gifOptions: state.formats.gif ? state.gif : null,
-      mp4Options: state.formats.mp4 ? state.mp4 : null,
+      mp4Options: state.formats.mp4 ? { ...state.mp4, includeAudio: state.mp4.includeAudio && state.hasAudio } : null,
       segments,
       mergeSegments: state.mergeSegments,
     };
@@ -358,29 +345,20 @@ export function VideoTool() {
           if (isBrowser) clearWebVideo();
           dispatch({ type: 'reset' });
         }}
-        canReset={state.sourcePath !== null || state.shots.length > 0}
+        sourcePath={state.sourcePath}
         disabled={(!isBrowser && state.detecting) || state.exporting}
-      />
-      {isBrowser && !state.sourcePath ? <WebStart onPick={onPickVideo} /> : <>
+      >
+        {state.sourcePath && <ExportPanel state={state} dispatch={dispatch}
+          webDirectory={webFolder?.directory.name} onClearWebDirectory={() => setWebFolder(undefined)}
+          onPickOutputDir={onPickOutputDir} onExport={onExport} />}
+      </TopBar>
+      {!state.sourcePath ? <WebStart onPick={onPickVideo} /> : <>
       <StatusBar state={state} />
-      <ExportPanel
-        state={state}
-        dispatch={dispatch}
-        onPickOutputDir={onPickOutputDir}
-        onExport={onExport}
-      />
       {isBrowser && <WebDownloadList key={sourceGeneration.current} />}
-      <div className="work-area">
-        {(isBrowser || state.detectMode === 'keyframe') && (
-          <KeyframeWorkspace key={sourceGeneration.current} active={state.detectMode === 'keyframe'}
-            state={state} dispatch={dispatch} onPreviewError={onPreviewError} />
-        )}
-        {state.detectMode === 'scene' && (
-          <>
-            <ShotList state={state} dispatch={dispatch} />
-            <ShotEditor state={state} dispatch={dispatch} onPreviewError={onPreviewError} />
-          </>
-        )}
+      <div className="work-area" ref={workspace} key={sourceGeneration.current}>
+        <KeyframeWorkspace active={state.detectMode === 'keyframe'}
+          state={state} dispatch={dispatch} onPreviewError={onPreviewError} webFolder={webFolder} />
+        {state.detectMode === 'scene' && <ShotEditor state={state} dispatch={dispatch} onPreviewError={onPreviewError} webFolder={webFolder} />}
       </div></>}
 
       {state.dragActive && (

@@ -19,7 +19,6 @@ pub fn run() {
             commands::export::export_shot_segments,
             commands::export_images::export_shot_images,
             commands::export_images::save_single_frame,
-            commands::export_images::delete_captured_file,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

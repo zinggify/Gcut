@@ -1,10 +1,11 @@
 import { invoke, convertFileSrc } from '@tauri-apps/api/core';
 import { open } from '@tauri-apps/plugin-dialog';
+import type { FrameClock } from './frames';
 import { isBrowser } from './runtime';
 import type { WebSaveDestination } from './webDownload';
 import {
   selectWebVideo, prepareWebVideoPreview, detectWebVideoShots, webAssetUrl,
-  webSaveSingleFrame, webDeleteCapturedFile, webExportImages,
+  webSaveSingleFrame, webExportImages,
 } from './webMedia';
 import type {
   ShotSegment,
@@ -47,6 +48,8 @@ export async function detectVideoShots(
 export interface VideoPreview {
   path: string;
   durationSeconds: number;
+  clock: FrameClock;
+  hasAudio?: boolean;
   converted: boolean;
 }
 
@@ -85,11 +88,6 @@ export async function saveSingleFrame(args: {
 }): Promise<string> {
   if (isBrowser) return webSaveSingleFrame(args);
   return invoke<string>('save_single_frame', args);
-}
-
-export async function deleteCapturedFile(path: string): Promise<void> {
-  if (isBrowser) return webDeleteCapturedFile(path);
-  return invoke<void>('delete_captured_file', { path });
 }
 
 export function toAssetUrl(absPath: string): string {

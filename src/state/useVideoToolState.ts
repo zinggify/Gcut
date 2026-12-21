@@ -1,3 +1,5 @@
+import { fallbackClock, nearestFrame, type FrameClock } from '../lib/frames';
+import { edit, type EditAction, type Snapshot, type HistoryEntry } from './edits';
 import type { WebDetectProgress } from '../lib/webMedia';
 import { useReducer } from 'react';
 import { isBrowser } from '../lib/runtime';
@@ -12,17 +14,19 @@ import type {
   CapturedFrame,
 } from '../types';
 
-export interface State {
+export interface State extends Snapshot {
+  clock: FrameClock;
+  hasAudio: boolean;
+  past: HistoryEntry[];
+  future: HistoryEntry[];
+  resumeTime: number | null;
+  nextCutId: number;
   sourcePath: string | null;
   videoUrl: string | null;
   videoDurationSec: number;
   previewPreparing: boolean;
   previewConverted: boolean;
   previewError: string | null;
-
-  shots: ShotInState[];
-  selectedIds: Set<string>;
-  activeShotId: string | null;
 
   detecting: boolean;
   detectionProgress: WebDetectProgress | null;
@@ -127,7 +131,13 @@ export function saveSettings(state: State) {
 
 const loaded = loadSettings();
 
+const emptyHistory = { past: [], future: [], nextCutId: 1 };
+
 export const initialState: State = {
+  ...emptyHistory,
+  resumeTime: null,
+  clock: fallbackClock,
+  hasAudio: true,
   sourcePath: null,
   videoUrl: null,
   videoDurationSec: 0,
@@ -163,22 +173,20 @@ export type Action =
   | { type: 'reset' }
   | { type: 'setSource'; path: string }
   | { type: 'previewStart' }
-  | { type: 'previewReady'; url: string; duration: number; converted: boolean }
+  | { type: 'previewReady'; url: string; duration: number; converted: boolean; clock: FrameClock; hasAudio?: boolean }
   | { type: 'previewFail'; error: string }
   | { type: 'setVideoDuration'; sec: number }
-  | { type: 'setDetectMode'; mode: DetectMode }
+  | { type: 'setDetectMode'; mode: DetectMode; time: number | null }
   | { type: 'setDragActive'; v: boolean }
   | { type: 'detectStart' }
   | { type: 'detectProgress'; progress: WebDetectProgress }
   | { type: 'detectSuccess'; shots: ShotSegment[] }
   | { type: 'detectFail'; error: string }
-  | { type: 'toggleShot'; id: string }
+  | { type: 'toggleShot'; id: string; anchor?: string }
   | { type: 'selectAll' }
   | { type: 'selectNone' }
-  | { type: 'mergeShotRange'; sourceId: string; targetId: string }
+  | EditAction
   | { type: 'setActive'; id: string }
-  | { type: 'editShot'; id: string; start: number; end: number }
-  | { type: 'resetShotEdit'; id: string }
   | { type: 'setOutputDir'; dir: string }
   | { type: 'toggleFormat'; fmt: 'gif' | 'mp4' }
   | { type: 'setMergeSegments'; v: boolean }
@@ -203,7 +211,18 @@ export type Action =
   | { type: 'toast'; kind: 'success' | 'error' | 'info'; text: string }
   | { type: 'clearToast' };
 
-function reducer(state: State, action: Action): State {
+// Preserve the frame even inside a trimmed-away region or the small gap between cuts.
+function shotAt(shots: ShotInState[], time: number | null, current: string | null) {
+  if (time === null) return current ?? shots[0]?.id ?? null;
+  const contains = (s: ShotInState) => s.startSeconds <= time && time < s.endSeconds;
+  return shots.find(s => s.id === current && contains(s))?.id
+    ?? shots.find(contains)?.id
+    ?? shots.find(s => s.originalStartSeconds <= time && time < s.originalEndSeconds)?.id
+    ?? shots.slice().reverse().find(s => s.originalStartSeconds <= time)?.id
+    ?? shots[0]?.id ?? null;
+}
+
+export function reducer(state: State, action: Action): State {
   switch (action.type) {
     case 'reset':
       // 保留用户的偏好（输出目录、导出参数、检测模式），清空一切视频/分镜状态
@@ -224,6 +243,10 @@ function reducer(state: State, action: Action): State {
     case 'setSource':
       return {
         ...state,
+        ...emptyHistory,
+        resumeTime: null,
+        clock: fallbackClock,
+        hasAudio: true,
         sourcePath: action.path,
         videoUrl: null,
         previewPreparing: true,
@@ -251,6 +274,8 @@ function reducer(state: State, action: Action): State {
       return {
         ...state,
         videoUrl: action.url,
+        clock: action.clock,
+        hasAudio: action.hasAudio ?? true,
         videoDurationSec: action.duration,
         previewPreparing: false,
         previewConverted: action.converted,
@@ -264,7 +289,10 @@ function reducer(state: State, action: Action): State {
       return { ...state, videoDurationSec: action.sec };
 
     case 'setDetectMode':
-      return { ...state, detectMode: action.mode };
+      return {
+        ...state, detectMode: action.mode, resumeTime: action.time,
+        activeShotId: action.mode === 'scene' ? shotAt(state.shots, action.time, state.activeShotId) : state.activeShotId,
+      };
 
     case 'setDragActive':
       return { ...state, dragActive: action.v };
@@ -273,6 +301,7 @@ function reducer(state: State, action: Action): State {
       // 重新检测意味着开始新的一轮，旧的导出计数 / 错误不再有意义
       return {
         ...state,
+        ...emptyHistory,
         detecting: true,
         detectionProgress: null,
         detectError: null,
@@ -290,17 +319,25 @@ function reducer(state: State, action: Action): State {
       return { ...state, detectionProgress: action.progress };
 
     case 'detectSuccess': {
-      const shotsInState: ShotInState[] = action.shots.map((s) => ({
-        ...s,
-        originalStartSeconds: s.startSeconds,
-        originalEndSeconds: s.endSeconds,
-      }));
+      // A detector can return a fraction of a frame, e.g. after its 50 ms
+      // tail guard. Use the same boundaries for preview, duration and audio.
+      const { clock, videoDurationSec } = state;
+      const snap = (t: number) => clock.times && videoDurationSec > 0
+        ? nearestFrame(clock, t, videoDurationSec) : t;
+      const shotsInState: ShotInState[] = action.shots.map(s => {
+        let startSeconds = snap(s.startSeconds), endSeconds = snap(s.endSeconds);
+        if (endSeconds <= startSeconds) ({ startSeconds, endSeconds } = s);
+        return {
+          ...s, startSeconds, endSeconds, durationSeconds: endSeconds - startSeconds,
+          originalStartSeconds: startSeconds, originalEndSeconds: endSeconds,
+        };
+      });
       return {
         ...state,
         detecting: false,
         shots: shotsInState,
         selectedIds: new Set(),
-        activeShotId: shotsInState[0]?.id ?? null,
+        activeShotId: shotAt(shotsInState, state.resumeTime, null),
       };
     }
 
@@ -309,7 +346,12 @@ function reducer(state: State, action: Action): State {
 
     case 'toggleShot': {
       const next = new Set(state.selectedIds);
-      if (next.has(action.id)) next.delete(action.id);
+      const a = action.anchor ? state.shots.findIndex(s => s.id === action.anchor) : -1;
+      const b = state.shots.findIndex(s => s.id === action.id);
+      if (b < 0) return state;
+      if (a >= 0 && a !== b) {
+        for (let i = Math.min(a, b); i <= Math.max(a, b); i++) next.add(state.shots[i].id);
+      } else if (next.has(action.id)) next.delete(action.id);
       else next.add(action.id);
       return { ...state, selectedIds: next };
     }
@@ -323,82 +365,16 @@ function reducer(state: State, action: Action): State {
     case 'selectNone':
       return { ...state, selectedIds: new Set() };
 
-    case 'mergeShotRange': {
-      if (action.sourceId === action.targetId) return state;
-      const sourceIndex = state.shots.findIndex((s) => s.id === action.sourceId);
-      const targetIndex = state.shots.findIndex((s) => s.id === action.targetId);
-      if (sourceIndex < 0 || targetIndex < 0) return state;
-
-      const from = Math.min(sourceIndex, targetIndex);
-      const to = Math.max(sourceIndex, targetIndex);
-      const range = state.shots.slice(from, to + 1);
-      if (range.length < 2) return state;
-
-      const startSeconds = range[0].startSeconds;
-      const endSeconds = range[range.length - 1].endSeconds;
-      const merged: ShotInState = {
-        ...range[0],
-        startSeconds,
-        endSeconds,
-        durationSeconds: endSeconds - startSeconds,
-        originalStartSeconds: startSeconds,
-        originalEndSeconds: endSeconds,
-      };
-      const mergedIds = new Set(range.map((s) => s.id));
-      const shouldSelect = range.some((s) => state.selectedIds.has(s.id));
-      const selectedIds = new Set(
-        [...state.selectedIds].filter((id) => !mergedIds.has(id))
-      );
-      if (shouldSelect) selectedIds.add(merged.id);
-
-      return {
-        ...state,
-        shots: [
-          ...state.shots.slice(0, from),
-          merged,
-          ...state.shots.slice(to + 1),
-        ],
-        selectedIds,
-        activeShotId: merged.id,
-        toast: {
-          kind: 'info',
-          text: `已合并 ${range.length} 段`,
-        },
-      };
-    }
+    case 'mergeShotRange':
+    case 'editShot':
+    case 'resetShotEdit':
+    case 'undo':
+    case 'redo':
+    case 'splitShot':
+      return edit(state, action);
 
     case 'setActive':
       return { ...state, activeShotId: action.id };
-
-    case 'editShot':
-      return {
-        ...state,
-        shots: state.shots.map((s) =>
-          s.id === action.id
-            ? {
-                ...s,
-                startSeconds: action.start,
-                endSeconds: action.end,
-                durationSeconds: action.end - action.start,
-              }
-            : s
-        ),
-      };
-
-    case 'resetShotEdit':
-      return {
-        ...state,
-        shots: state.shots.map((s) =>
-          s.id === action.id
-            ? {
-                ...s,
-                startSeconds: s.originalStartSeconds,
-                endSeconds: s.originalEndSeconds,
-                durationSeconds: s.originalEndSeconds - s.originalStartSeconds,
-              }
-            : s
-        ),
-      };
 
     case 'setOutputDir':
       return { ...state, outputDir: action.dir };

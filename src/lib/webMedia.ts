@@ -1,5 +1,6 @@
 import type { DetectMode, ExportImagesRequest, ExportImagesResult, ImageFormat, ShotSegment } from '../types';
-import { videoStem } from './format';
+import { fallbackClock, type FrameClock } from './frames';
+import { timestampMs, videoStem } from './format';
 import { downloadWebFiles, type WebSaveDestination } from './webDownload';
 
 interface Capture {
@@ -11,6 +12,8 @@ interface Capture {
 interface WebPreview {
   path: string;
   durationSeconds: number;
+  clock: FrameClock;
+  hasAudio?: boolean;
   converted: boolean;
 }
 
@@ -128,11 +131,14 @@ async function openDecoder(url: string): Promise<HTMLVideoElement> {
   }
 }
 
-async function probePreview(source: WebSource, path: string, converted: boolean): Promise<WebPreview> {
+async function probePreview(source: WebSource, path: string, converted: boolean, blob = source.file as Blob): Promise<WebPreview> {
   const video = await openDecoder(path);
   try {
     requireSource(source.path);
-    return { path, durationSeconds: video.duration, converted };
+    const { readPreviewTracks } = await import('./webSequentialFrames');
+    const tracks = await readPreviewTracks(blob, video.duration, source.abort.signal).catch(() => ({ clock: fallbackClock }));
+    requireSource(source.path);
+    return { path, durationSeconds: video.duration, converted, ...tracks };
   } finally {
     releaseWebVideoElement(video);
   }
@@ -147,7 +153,7 @@ function convertedPreview(source: WebSource): Promise<WebPreview> {
     requireSource(source.path);
     const url = URL.createObjectURL(blob);
     try {
-      const preview = await probePreview(source, url, true);
+      const preview = await probePreview(source, url, true, blob);
       source.convertedUrl = url;
       source.convertedBlob = blob;
       return preview;
@@ -317,7 +323,7 @@ async function analyzeVideo(sourcePath: string, mode: DetectMode): Promise<ShotS
       cuts = await findCuts(video, times, frames, analyzer, threshold, sourcePath);
     }
 
-    const thumbnail = canvasAtWidth(video, 180);
+    const thumbnail = canvasAtWidth(video, 400);
     const thumbCtx = contextFor(thumbnail);
     const shots: ShotSegment[] = [];
     reportDetectProgress({ sourcePath, phase: 'thumbnails', current: 0, total: cuts.length });
@@ -328,7 +334,7 @@ async function analyzeVideo(sourcePath: string, mode: DetectMode): Promise<ShotS
       await seekWebVideo(video, (start + end) / 2);
       thumbCtx.drawImage(video, 0, 0, thumbnail.width, thumbnail.height);
       shots.push({ id: `shot-${i + 1}`, index: i + 1, startSeconds: start, endSeconds: end,
-        durationSeconds: end - start, thumbPath: thumbnail.toDataURL('image/jpeg', 0.75) });
+        durationSeconds: end - start, thumbPath: thumbnail.toDataURL('image/jpeg', 0.83) });
       reportDetectProgress({ sourcePath, phase: 'thumbnails', current: i + 1, total: cuts.length });
     }
     return shots;
@@ -382,7 +388,7 @@ export async function webSaveSingleFrame(args: {
   const video = await openWebVideo(args.sourcePath);
   try {
     const blob = await captureWebFrame(video, args.timeSeconds, args.width, args.format, args.quality);
-    const stem = `${videoStem(args.sourcePath)}__t${Math.floor(args.timeSeconds * 1000)}`;
+    const stem = `${videoStem(args.sourcePath)}__t${timestampMs(args.timeSeconds)}`;
     return stageCapture(args.sourcePath, stem, args.format, blob);
   } finally {
     releaseWebVideoElement(video);
@@ -436,7 +442,7 @@ export async function webExportImages(request: ExportImagesRequest): Promise<Exp
         progress(i + 1);
         continue;
       }
-      const stem = `${videoStem(request.sourcePath)}__t${Math.floor(seg.startSeconds * 1000)}-${Math.floor(seg.endSeconds * 1000)}`;
+      const stem = `${videoStem(request.sourcePath)}__t${timestampMs(seg.startSeconds)}-${timestampMs(seg.endSeconds)}`;
       try {
         const timeSeconds = await representativeTime(video, ctx, seg.startSeconds, seg.endSeconds);
         const blob = await captureWebFrame(video, timeSeconds, request.width, request.format, request.quality);

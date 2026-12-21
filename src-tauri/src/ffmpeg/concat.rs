@@ -5,7 +5,7 @@ use std::process::Command;
 use crate::error::{AppError, AppResult};
 use crate::ffmpeg::locate::FFMPEG;
 
-pub fn concat_mp4_files(inputs: &[PathBuf], out_path: &Path) -> AppResult<()> {
+pub fn concat_segments(inputs: &[PathBuf], out_path: &Path) -> AppResult<()> {
     if inputs.is_empty() {
         return Err(AppError::Invalid("没有可合并的片段".into()));
     }
@@ -24,9 +24,7 @@ pub fn concat_mp4_files(inputs: &[PathBuf], out_path: &Path) -> AppResult<()> {
                 "-loglevel",
                 "error",
                 "-y",
-                // Preserve the concat demuxer's video PTS=0. Its first AAC packet
-                // has a negative priming timestamp; normalizing that packet to
-                // zero would delay the video by ~21ms and leave a blank opening.
+                // Keep video PTS=0 and encode the optional PCM track only once.
                 "-copyts",
                 "-f",
                 "concat",
@@ -36,8 +34,18 @@ pub fn concat_mp4_files(inputs: &[PathBuf], out_path: &Path) -> AppResult<()> {
                 list_path.to_str().ok_or_else(|| {
                     AppError::Invalid(format!("临时列表路径含非法字符: {list_path:?}"))
                 })?,
-                "-c",
+                "-map",
+                "0:v:0",
+                "-map",
+                "0:a:0?",
+                "-c:v",
                 "copy",
+                "-af",
+                "aresample=async=1:min_hard_comp=0.001:first_pts=0",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "192k",
                 "-movflags",
                 "+faststart",
                 out_path_str,
@@ -202,6 +210,25 @@ mod tests {
                 (12 * count).to_string()
             );
             assert_eq!(first_frame(&expected), first_frame(&merged), "{case}");
+            if audio {
+                // Container duration can be correct even when each join includes
+                // another AAC encoder delay. Count the actual decoded samples.
+                let pcm = Command::new(&*FFMPEG)
+                    .args(["-v", "error", "-i"])
+                    .arg(&merged)
+                    .args([
+                        "-map", "0:a:0", "-ac", "1", "-ar", "48000", "-f", "s16le", "-",
+                    ])
+                    .output()
+                    .unwrap();
+                assert!(pcm.status.success());
+                let samples = pcm.stdout.len() / 2;
+                let expected = 24_000 * count;
+                assert!(
+                    samples.abs_diff(expected) < 1024,
+                    "{case}: decoded {samples} samples, expected {expected} ± one AAC packet"
+                );
+            }
         }
     }
 }

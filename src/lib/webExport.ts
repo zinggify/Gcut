@@ -3,6 +3,7 @@ import type { ExportRequest, ExportResult, ExportSegmentInput, OutputFormat } fr
 import { openWebCodec } from './webCodec';
 import { WebFileBatch, type WebSaveDestination } from './webDownload';
 import { getWebVideoFile } from './webMedia';
+import { timestampMs } from './format';
 
 async function encode(ffmpeg: FFmpeg, args: string[]) {
   let lastError = '';
@@ -81,6 +82,16 @@ async function renderGroup(
     }
 
     const parts: string[] = [];
+    // Round GIF time once across the selection. Rounding up every part
+    // independently can add seconds to a long sequence of short shots.
+    let seconds = 0, frameCount = 0;
+    const gifFrames = gif && segments.length > 1 ? segments.map(s => {
+      seconds += s.endSeconds - s.startSeconds;
+      const count = Math.max(1, Math.ceil(seconds * fps - 0.0001) - frameCount);
+      frameCount += count;
+      return count;
+    }) : null;
+    if (request.reverse) gifFrames?.reverse();
     // Finish one range before opening the next, to bound decoder and reverse-filter memory.
     for (const [i, segment] of ordered.entries()) {
       const duration = (segment.endSeconds - segment.startSeconds).toFixed(6);
@@ -90,6 +101,7 @@ async function renderGroup(
       temporary.add(part);
       const filters = ['trim=duration=' + duration, 'setpts=PTS-STARTPTS', 'scale=' + width + ':-2:flags=lanczos', 'setsar=1'];
       if (gif) filters.push('fps=' + fps + ':round=up');
+      if (gifFrames) filters.push('trim=end_frame=' + gifFrames[i]);
       if (request.reverse) filters.push('reverse', 'setpts=PTS-STARTPTS');
       const audioFilters = 'atrim=duration=' + duration + ',asetpts=PTS-STARTPTS' + (request.reverse ? ',areverse,asetpts=PTS-STARTPTS' : '');
       await encode(ffmpeg, [
@@ -116,7 +128,8 @@ async function renderGroup(
         '[0:v][1:v]' + PALETTE_USE, '-loop', '0', output]);
     } else if (parts.length > 1) {
       await encode(ffmpeg, [...inputArgs, '-map', '0:v:0', '-c:v', 'copy',
-        ...(audio ? ['-map', '0:a:0?', '-c:a', 'aac', '-b:a', '192k'] : ['-an']),
+        ...(audio ? ['-map', '0:a:0?', '-af', 'aresample=async=1:min_hard_comp=0.001:first_pts=0',
+          '-c:a', 'aac', '-b:a', '192k'] : ['-an']),
         '-movflags', '+faststart', output]);
     }
 
@@ -146,8 +159,8 @@ export async function webExportSegments(request: ExportRequest, destination?: We
     const needsGifBudget = request.formats.includes('gif') && groups.some(group => group.length === 1);
     const frameBudget = needsGifBudget ? await gifFrameBudget(ffmpeg, inputPath, width, request.reverse) : 0;
     for (const group of groups) {
-      const start = Math.floor(Math.min(...group.map(s => s.startSeconds)) * 1000);
-      const end = Math.floor(Math.max(...group.map(s => s.endSeconds)) * 1000);
+      const start = timestampMs(Math.min(...group.map(s => s.startSeconds)));
+      const end = timestampMs(Math.max(...group.map(s => s.endSeconds)));
       const suffix = (request.mergeSegments ? '__merged' : '') + (request.reverse ? '__reverse' : '');
       const segmentIndex = group[0].index;
       for (const format of request.formats) {

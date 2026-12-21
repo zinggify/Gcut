@@ -50,7 +50,7 @@ pub fn export_gif_segments(
             temp_segments.push(temp_seg);
         }
 
-        concat::concat_mp4_files(&temp_segments, &merged)?;
+        concat::concat_segments(&temp_segments, &merged)?;
         render_gif_from_video(&merged, width, fps, reverse, out_path)
     })();
 
@@ -136,7 +136,7 @@ fn render_gif_from_video(
             "-i",
             &input_str,
             "-vf",
-            &format!("fps={fps}{reverse_filter},scale={width}:-2:flags=lanczos,palettegen=stats_mode=full"),
+            &format!("fps={fps}:round=up{reverse_filter},scale={width}:-2:flags=lanczos,palettegen=stats_mode=full"),
             &palette_str,
         ])
         .output()
@@ -163,7 +163,7 @@ fn render_gif_from_video(
             &palette_str,
             "-lavfi",
             &format!(
-                "fps={fps}{reverse_filter},scale={width}:-2:flags=lanczos[x];[x][1:v]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle"
+                "fps={fps}:round=up{reverse_filter},scale={width}:-2:flags=lanczos[x];[x][1:v]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle"
             ),
             out_path.to_str().ok_or_else(|| {
                 AppError::Invalid(format!("输出路径含非法字符: {out_path:?}"))
@@ -192,5 +192,5 @@ fn tmp_palette_path() -> PathBuf {
 }
 
 fn format_time(sec: f64) -> String {
-    format!("{sec:.3}")
+    format!("{sec:.6}")
 }

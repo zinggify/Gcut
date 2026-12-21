@@ -17,6 +17,11 @@ export function formatDuration(s: number): string {
   return `${s.toFixed(2)}s`;
 }
 
+// Align filenames with the desktop history, even after subtracting a time origin.
+export function timestampMs(seconds: number): number {
+  return Math.floor(Math.max(0, seconds) * 1000 + 1e-6);
+}
+
 export function videoStem(absPath: string): string {
   const name = absPath.split(/[\\/]/).pop() ?? absPath;
   const dot = name.lastIndexOf('.');

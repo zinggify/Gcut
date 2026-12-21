@@ -1,233 +1,151 @@
-import { useRef, useState, useEffect } from 'react';
-import { RotateCcw } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { ChevronLeft, ChevronRight, RotateCcw } from 'lucide-react';
 import type { ShotInState } from '../types';
-import { formatDuration } from '../lib/format';
+import { formatDuration, formatSeconds } from '../lib/format';
+import { nearestFrame, stepFrame, type FrameClock } from '../lib/frames';
+import { FrameStrip } from './FrameStrip';
 
 interface Props {
   shot: ShotInState;
-  videoDurationSec: number;
+  duration: number;
+  url: string;
+  clock: FrameClock;
+  time: number;
   onChange: (start: number, end: number) => void;
+  onInvalid: (message: string) => void;
   onReset: () => void;
-  onScrub?: (sec: number) => void;
-  onSaveFrame?: (sec: number) => void;
+  onScrub: (sec: number) => void;
+  onSaveFrame: (sec: number) => void;
 }
 
-const MIN_GAP = 0.1;
-const BUFFER = 0.1;
+type Edge = 'start' | 'end';
 
-export function Timeline({
-  shot,
-  videoDurationSec,
-  onChange,
-  onReset,
-  onScrub,
-  onSaveFrame,
-}: Props) {
-  const trackRef = useRef<HTMLDivElement | null>(null);
-  const [drag, setDrag] = useState<'start' | 'end' | null>(null);
-  const [scrubPct, setScrubPct] = useState<number | null>(null);
-  const [startInput, setStartInput] = useState(shot.startSeconds.toFixed(2));
-  const [endInput, setEndInput] = useState(shot.endSeconds.toFixed(2));
-
-  useEffect(() => {
-    setStartInput(shot.startSeconds.toFixed(2));
-    setEndInput(shot.endSeconds.toFixed(2));
-  }, [shot.id, shot.startSeconds, shot.endSeconds]);
-
-  const range = shot.originalEndSeconds - shot.originalStartSeconds;
-  const trackStart = Math.max(0, shot.originalStartSeconds - range * BUFFER);
-  const trackEnd = Math.min(
-    videoDurationSec || shot.originalEndSeconds + range,
-    shot.originalEndSeconds + range * BUFFER
-  );
-  const trackSpan = Math.max(0.001, trackEnd - trackStart);
-
-  const toPct = (sec: number) => ((sec - trackStart) / trackSpan) * 100;
-  const startPct = toPct(shot.startSeconds);
-  const endPct = toPct(shot.endSeconds);
-
-  const timeFromClientX = (clientX: number): number | null => {
-    const track = trackRef.current;
-    if (!track) return null;
-    const rect = track.getBoundingClientRect();
-    const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
-    return trackStart + ratio * trackSpan;
-  };
-
-  // 拖 handle
-  useEffect(() => {
-    if (!drag) return;
-    const onMove = (e: PointerEvent) => {
-      const sec = timeFromClientX(e.clientX);
-      if (sec === null) return;
-      if (drag === 'start') {
-        const next = Math.min(sec, shot.endSeconds - MIN_GAP);
-        onChange(Math.max(0, next), shot.endSeconds);
-      } else {
-        const next = Math.max(sec, shot.startSeconds + MIN_GAP);
-        onChange(shot.startSeconds, Math.min(videoDurationSec, next));
-      }
-    };
-    const onUp = () => setDrag(null);
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-    window.addEventListener('pointercancel', onUp);
-    return () => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-      window.removeEventListener('pointercancel', onUp);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [drag, shot, trackStart, trackSpan, videoDurationSec]);
-
-  // 按下空白处 = scrub 预览
-  const handleTrackMouseDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    const target = e.target as HTMLElement;
-    if (target.classList.contains('handle')) return;
-    // 右键不在这里处理，由 onContextMenu 接管
-    if (e.button !== 0) return;
-
-    e.preventDefault();
-    const init = timeFromClientX(e.clientX);
-    if (init !== null) {
-      onScrub?.(init);
-      setScrubPct(toPct(init));
-    }
-
-    const onMove = (ev: PointerEvent) => {
-      const sec = timeFromClientX(ev.clientX);
-      if (sec !== null) {
-        onScrub?.(sec);
-        setScrubPct(toPct(sec));
-      }
-    };
-    const onUp = () => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-      window.removeEventListener('pointercancel', onUp);
-      setScrubPct(null);
-    };
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-    window.addEventListener('pointercancel', onUp);
-  };
-
-  const handleTrackContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    const sec = timeFromClientX(e.clientX);
-    if (sec !== null) onSaveFrame?.(sec);
-  };
-
-  const commitStart = () => {
-    const v = parseFloat(startInput);
-    if (!Number.isFinite(v)) {
-      setStartInput(shot.startSeconds.toFixed(2));
-      return;
-    }
-    const clamped = Math.max(0, Math.min(v, shot.endSeconds - MIN_GAP));
-    onChange(clamped, shot.endSeconds);
-  };
-
-  const commitEnd = () => {
-    const v = parseFloat(endInput);
-    if (!Number.isFinite(v)) {
-      setEndInput(shot.endSeconds.toFixed(2));
-      return;
-    }
-    const clamped = Math.min(
-      videoDurationSec,
-      Math.max(v, shot.startSeconds + MIN_GAP)
-    );
-    onChange(shot.startSeconds, clamped);
-  };
-
-  const edited =
-    shot.startSeconds !== shot.originalStartSeconds ||
-    shot.endSeconds !== shot.originalEndSeconds;
-
-  return (
-    <div className="timeline">
-      <div className="ranges">
-        <span>原始 {shot.originalStartSeconds.toFixed(2)}s</span>
-        <span>原始 {shot.originalEndSeconds.toFixed(2)}s</span>
-      </div>
-      <div
-        className="track"
-        ref={trackRef}
-        onPointerDown={handleTrackMouseDown}
-        onContextMenu={handleTrackContextMenu}
-        title="按下拖动 = 预览 · 右键 = 保存当前帧"
-      >
-        <div
-          className="selection"
-          style={{ left: `${startPct}%`, width: `${endPct - startPct}%` }}
-        />
-        {scrubPct !== null && (
-          <div className="scrub-cursor" style={{ left: `${scrubPct}%` }} />
-        )}
-        <div
-          className="handle"
-          style={{ left: `${startPct}%` }}
-          onPointerDown={(e) => {
-            e.stopPropagation();
+function EdgeInput({ label, time, set, step }: {
+  label: string; time: number; set: (time: number) => void; step: (delta: -1 | 1) => void;
+}) {
+  const [value, setValue] = useState<string | null>(null);
+  const cancel = useRef(false);
+  return <div className="edge">
+    <span>{label}</span>
+    <div>
+      <button title={label + '提前一帧'} onClick={() => step(-1)}><ChevronLeft /></button>
+      <input type="text" inputMode="decimal" value={value ?? time.toFixed(3)} aria-label={label + '（秒）'}
+        title="输入秒数，方向键微调一帧" onChange={e => setValue(e.target.value)}
+        onFocus={e => { cancel.current = false; e.target.select(); }}
+        onBlur={() => {
+          if (!cancel.current && value !== null && value !== time.toFixed(3))
+            set(value.trim() ? Number(value) : NaN);
+          setValue(null);
+        }}
+        onKeyDown={e => {
+          if (e.key === 'Enter' || e.key === 'Escape') {
+            cancel.current = e.key === 'Escape';
+            e.currentTarget.blur();
+          } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
             e.preventDefault();
-            setDrag('start');
-          }}
-        />
-        <div
-          className="handle"
-          style={{ left: `${endPct}%` }}
-          onPointerDown={(e) => {
-            e.stopPropagation();
-            e.preventDefault();
-            setDrag('end');
-          }}
-        />
-      </div>
-      <div className="inputs">
-        <label>
-          开始
-          <input
-            type="number"
-            step={0.05}
-            min={0}
-            max={videoDurationSec || undefined}
-            value={startInput}
-            onChange={(e) => setStartInput(e.target.value)}
-            onBlur={commitStart}
-            onKeyDown={(e) => e.key === 'Enter' && commitStart()}
-          />
-          秒
-        </label>
-        <label>
-          结束
-          <input
-            type="number"
-            step={0.05}
-            min={0}
-            max={videoDurationSec || undefined}
-            value={endInput}
-            onChange={(e) => setEndInput(e.target.value)}
-            onBlur={commitEnd}
-            onKeyDown={(e) => e.key === 'Enter' && commitEnd()}
-          />
-          秒
-        </label>
-        <span className="duration">
-          时长 {formatDuration(shot.durationSeconds)}
-        </span>
-        <span style={{ color: 'var(--text-2)', fontSize: 11, marginLeft: 8 }}>
-          按下拖动预览 · 右键保存当前帧
-        </span>
-        <div style={{ flex: 1 }} />
-        {edited && (
-          <button onClick={onReset}>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-              <RotateCcw size={12} /> 还原
-            </span>
-          </button>
-        )}
-      </div>
+            setValue(null);
+            step(e.key === 'ArrowUp' ? 1 : -1);
+          }
+        }} />
+      <button title={label + '推后一帧'} onClick={() => step(1)}><ChevronRight /></button>
     </div>
-  );
+  </div>;
+}
+
+export function Timeline({ shot, duration, clock, time, url, onChange, onInvalid, onReset, onScrub, onSaveFrame }: Props) {
+  const trackRef = useRef<HTMLDivElement>(null);
+  const drag = useRef<Edge | 'seek' | null>(null);
+  const grabOffset = useRef(0);
+  const [draft, setDraft] = useState<{ start: number; end: number } | null>(null);
+  const { startSeconds: start, endSeconds: end, originalStartSeconds: originalStart, originalEndSeconds: originalEnd } = shot;
+  const shown = draft ?? { start, end };
+  const padding = (originalEnd - originalStart) * 0.1;
+  const trackStart = Math.max(0, Math.min(start, originalStart - padding));
+  const trackEnd = Math.min(duration, Math.max(end, originalEnd + padding));
+  const pct = (sec: number) => Math.max(0, Math.min(100, (sec - trackStart) * 100 / (trackEnd - trackStart))) + '%';
+
+  const fromPointer = (clientX: number) => {
+    const rect = trackRef.current!.getBoundingClientRect();
+    const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+    return nearestFrame(clock, trackStart + ratio * (trackEnd - trackStart), duration);
+  };
+
+  const adjust = (edge: Edge, sec: number, commit = true) => {
+    const a = edge === 'start' ? Math.max(0, Math.min(sec, stepFrame(clock, end, -1, duration))) : start;
+    const b = edge === 'end' ? Math.min(duration, Math.max(sec, stepFrame(clock, start, 1, duration))) : end;
+    // Display the last included frame when dragging the exclusive out point.
+    onScrub(edge === 'start' ? a : stepFrame(clock, b, -1, duration));
+    if (commit) onChange(a, b);
+    else setDraft({ start: a, end: b });
+  };
+  // Directly entered times must be valid before seeking. A handle can instead
+  // stop against the other edge as the pointer moves past it.
+  const enterTime = (edge: Edge, sec: number) => {
+    if (!Number.isFinite(sec) || sec < 0 || sec > duration)
+      return onInvalid('请输入视频范围内的秒数，已保留原值');
+    const snapped = nearestFrame(clock, sec, duration);
+    const a = edge === 'start' ? snapped : start;
+    const b = edge === 'end' ? snapped : end;
+    if ((edge === 'start' ? sec >= end : sec <= start) || a >= b)
+      return onInvalid('开始时间要早于结束时间，已保留原值');
+    if (stepFrame(clock, a, 1, duration) > b + 0.00001)
+      return onInvalid('请至少保留一帧，已保留原值');
+    adjust(edge, snapped);
+  };
+  const move = (clientX: number, commit = false) => {
+    const sec = fromPointer(clientX - grabOffset.current);
+    if (drag.current === 'seek') onScrub(Math.min(sec, stepFrame(clock, duration, -1, duration)));
+    else if (drag.current) adjust(drag.current, sec, commit);
+  };
+  const cancel = () => {
+    drag.current = null;
+    setDraft(null);
+  };
+
+  return <div className="timeline">
+    <div className="ruler">
+      <span>{formatSeconds(trackStart)}</span>
+      <span>{formatSeconds((trackStart + trackEnd) / 2)}</span>
+      <span>{formatSeconds(trackEnd)}</span>
+    </div>
+    <div className="track" ref={trackRef} title="拖动画面定位，拖动两端修剪，右键保存当前帧"
+      onPointerDown={e => {
+        if (e.button !== 0 || drag.current) return;
+        e.preventDefault();
+        const edge = (e.target as HTMLElement).dataset.edge as Edge | undefined;
+        drag.current = edge ?? 'seek';
+        const rect = e.currentTarget.getBoundingClientRect();
+        grabOffset.current = edge ? e.clientX - rect.left -
+          rect.width * ((edge === 'start' ? start : end) - trackStart) / (trackEnd - trackStart) : 0;
+        e.currentTarget.setPointerCapture(e.pointerId);
+        if (!edge) move(e.clientX);
+        else onScrub(edge === 'start' ? start : stepFrame(clock, end, -1, duration));
+      }}
+      onPointerMove={e => {
+        if (drag.current && e.currentTarget.hasPointerCapture(e.pointerId)) move(e.clientX);
+      }}
+      onPointerUp={e => {
+        if (draft || drag.current === 'seek') move(e.clientX, true);
+        cancel();
+      }}
+      onPointerCancel={cancel} onLostPointerCapture={cancel}
+      onContextMenu={e => { e.preventDefault(); onSaveFrame(Math.min(fromPointer(e.clientX), stepFrame(clock, duration, -1, duration))); }}>
+      <FrameStrip key={trackStart + '-' + trackEnd} url={url} start={trackStart} end={trackEnd} />
+      <div className="shade" style={{ width: pct(shown.start) }} />
+      <div className="shade" style={{ left: pct(shown.end), right: 0 }} />
+      <div className="selection" style={{ left: pct(shown.start), right: 'calc(100% - ' + pct(shown.end) + ')' }}>
+        <div className="handle" data-edge="start" title="拖动开始位置" />
+        <div className="handle" data-edge="end" title="拖动结束位置" />
+      </div>
+      <div className="cursor" style={{ left: pct(time) }} />
+    </div>
+    <div className="inputs">
+      {(['start', 'end'] as const).map(edge => <EdgeInput key={edge} label={edge === 'start' ? '开始' : '结束'}
+        time={shown[edge]} set={v => enterTime(edge, v)}
+        step={delta => adjust(edge, stepFrame(clock, shown[edge], delta, duration))} />)}
+      <span className="length">时长 <b>{formatDuration(shown.end - shown.start)}</b></span>
+      {(start !== originalStart || end !== originalEnd) &&
+        <button className="reset" title="还原原始范围" onClick={onReset}><RotateCcw size={13} />还原</button>}
+    </div>
+  </div>;
 }

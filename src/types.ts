@@ -8,6 +8,7 @@ export interface ShotSegment {
 }
 
 export interface ShotInState extends ShotSegment {
+  refreshThumb?: boolean;
   originalStartSeconds: number;
   originalEndSeconds: number;
 }

@@ -1,6 +1,6 @@
 import { openWebCodec } from './webCodec';
 
-// The player and scene detector share this silent preview. Clip exports use the original File.
+// The player and scene detector share this preview. Clip exports use the original File.
 export async function convertWebPreview(file: File, signal?: AbortSignal): Promise<Blob> {
   signal?.throwIfAborted();
   const { ffmpeg, inputPath } = await openWebCodec(file);
@@ -11,7 +11,7 @@ export async function convertWebPreview(file: File, signal?: AbortSignal): Promi
     const output = 'preview.mp4';
     const code = await ffmpeg.exec([
       '-hide_banner', '-loglevel', 'error', '-i', inputPath,
-      '-map', '0:V:0', '-an', '-sn', '-dn',
+      '-map', '0:V:0', '-map', '0:a:0?', '-c:a', 'aac', '-ac', '2', '-sn', '-dn',
       '-vf', 'setpts=PTS-STARTPTS,pad=ceil(iw/2)*2:ceil(ih/2)*2',
       '-c:v', 'libx264', '-threads', '1', '-preset', 'ultrafast', '-crf', '20',
       '-pix_fmt', 'yuv420p', '-movflags', '+faststart', output,
