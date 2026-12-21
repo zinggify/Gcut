@@ -14,6 +14,7 @@ pub fn export_mp4(
     width: u32,
     quality: Mp4Quality,
     include_audio: bool,
+    reverse: bool,
     out_path: &Path,
 ) -> AppResult<()> {
     let (crf, preset) = quality_params(quality);
@@ -23,19 +24,32 @@ pub fn export_mp4(
     let trim_start = start - head;
     let trim_end = end - head;
 
+    let video_reverse = if reverse {
+        ",reverse,setpts=PTS-STARTPTS"
+    } else {
+        ""
+    };
+    let audio_reverse = if reverse {
+        ",areverse,asetpts=PTS-STARTPTS"
+    } else {
+        ""
+    };
     let filter_complex = if include_audio {
         format!(
-            "[0:v]trim={ts}:{te},setpts=PTS-STARTPTS,scale={w}:-2:flags=lanczos[v];[0:a]atrim={ts}:{te},asetpts=PTS-STARTPTS[a]",
+            "[0:v]trim={ts}:{te},setpts=PTS-STARTPTS{vr},scale={w}:-2:flags=lanczos[v];[0:a]atrim={ts}:{te},asetpts=PTS-STARTPTS{ar}[a]",
             ts = format_time(trim_start),
             te = format_time(trim_end),
             w = width,
+            vr = video_reverse,
+            ar = audio_reverse,
         )
     } else {
         format!(
-            "[0:v]trim={ts}:{te},setpts=PTS-STARTPTS,scale={w}:-2:flags=lanczos[v]",
+            "[0:v]trim={ts}:{te},setpts=PTS-STARTPTS{vr},scale={w}:-2:flags=lanczos[v]",
             ts = format_time(trim_start),
             te = format_time(trim_end),
             w = width,
+            vr = video_reverse,
         )
     };
 
@@ -111,6 +125,7 @@ pub fn export_mp4_segments(
     width: u32,
     quality: Mp4Quality,
     include_audio: bool,
+    reverse: bool,
     out_path: &Path,
 ) -> AppResult<()> {
     if ranges.is_empty() {
@@ -128,6 +143,7 @@ pub fn export_mp4_segments(
                 width,
                 quality,
                 include_audio,
+                reverse,
                 &temp_seg,
             );
             if export_result.is_err() {
@@ -135,6 +151,11 @@ pub fn export_mp4_segments(
             }
             export_result?;
             temp_segments.push(temp_seg);
+        }
+
+        if reverse {
+            // 整体倒放不仅反转每一段，也要反转合并后的段顺序。
+            temp_segments.reverse();
         }
 
         concat::concat_mp4_files(&temp_segments, out_path)

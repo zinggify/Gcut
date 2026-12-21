@@ -57,7 +57,7 @@ export function Timeline({
   // 拖 handle
   useEffect(() => {
     if (!drag) return;
-    const onMove = (e: MouseEvent) => {
+    const onMove = (e: PointerEvent) => {
       const sec = timeFromClientX(e.clientX);
       if (sec === null) return;
       if (drag === 'start') {
@@ -69,17 +69,19 @@ export function Timeline({
       }
     };
     const onUp = () => setDrag(null);
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
     return () => {
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [drag, shot, trackStart, trackSpan, videoDurationSec]);
 
   // 按下空白处 = scrub 预览
-  const handleTrackMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+  const handleTrackMouseDown = (e: React.PointerEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement;
     if (target.classList.contains('handle')) return;
     // 右键不在这里处理，由 onContextMenu 接管
@@ -92,7 +94,7 @@ export function Timeline({
       setScrubPct(toPct(init));
     }
 
-    const onMove = (ev: MouseEvent) => {
+    const onMove = (ev: PointerEvent) => {
       const sec = timeFromClientX(ev.clientX);
       if (sec !== null) {
         onScrub?.(sec);
@@ -100,12 +102,14 @@ export function Timeline({
       }
     };
     const onUp = () => {
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
       setScrubPct(null);
     };
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
   };
 
   const handleTrackContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -150,7 +154,7 @@ export function Timeline({
       <div
         className="track"
         ref={trackRef}
-        onMouseDown={handleTrackMouseDown}
+        onPointerDown={handleTrackMouseDown}
         onContextMenu={handleTrackContextMenu}
         title="按下拖动 = 预览 · 右键 = 保存当前帧"
       >
@@ -164,7 +168,7 @@ export function Timeline({
         <div
           className="handle"
           style={{ left: `${startPct}%` }}
-          onMouseDown={(e) => {
+          onPointerDown={(e) => {
             e.stopPropagation();
             e.preventDefault();
             setDrag('start');
@@ -173,7 +177,7 @@ export function Timeline({
         <div
           className="handle"
           style={{ left: `${endPct}%` }}
-          onMouseDown={(e) => {
+          onPointerDown={(e) => {
             e.stopPropagation();
             e.preventDefault();
             setDrag('end');

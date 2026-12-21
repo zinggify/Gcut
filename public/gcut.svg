@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <filter id="tileShadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="20" stdDeviation="24" flood-color="#000" flood-opacity=".14"/>
+    </filter>
+    <filter id="inkShadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="7" stdDeviation="4" flood-color="#000" flood-opacity=".24"/>
+    </filter>
+    <style>
+      .ink { fill: #121212; stroke: #121212; stroke-width: 22; stroke-linecap: round; stroke-linejoin: round; }
+      .paper { fill: #f9f9f7; }
+      .blue { fill: #1f8bff; stroke: #1f8bff; stroke-width: 18; stroke-linecap: round; stroke-linejoin: round; }
+      .violet { fill: #7e57ff; stroke: #7e57ff; stroke-width: 18; stroke-linecap: round; stroke-linejoin: round; }
+      .cut { fill: none; stroke: #121212; stroke-width: 22; stroke-linecap: round; stroke-linejoin: round; }
+    </style>
+  </defs>
+  <rect x="74" y="68" width="876" height="876" rx="192" class="paper" filter="url(#tileShadow)"/>
+  <g filter="url(#inkShadow)">
+    <g>
+      <rect x="206" y="337" width="266" height="347" rx="46" class="ink" stroke="none"/>
+      <rect x="244" y="429" width="190" height="163" rx="28" class="paper"/>
+      <rect x="249" y="368" width="34" height="34" rx="8" class="paper"/>
+      <rect x="308" y="368" width="34" height="34" rx="8" class="paper"/>
+      <rect x="367" y="368" width="34" height="34" rx="8" class="paper"/>
+      <rect x="426" y="368" width="34" height="34" rx="8" class="paper"/>
+      <rect x="249" y="619" width="34" height="34" rx="8" class="paper"/>
+      <rect x="308" y="619" width="34" height="34" rx="8" class="paper"/>
+      <rect x="367" y="619" width="34" height="34" rx="8" class="paper"/>
+      <rect x="426" y="619" width="34" height="34" rx="8" class="paper"/>
+      <path d="M310 470 L310 552 L404 511 Z" class="blue" stroke="none"/>
+    </g>
+    <g>
+      <rect x="552" y="337" width="266" height="347" rx="46" class="ink" stroke="none"/>
+      <rect x="590" y="429" width="190" height="163" rx="28" class="paper"/>
+      <rect x="595" y="368" width="34" height="34" rx="8" class="paper"/>
+      <rect x="654" y="368" width="34" height="34" rx="8" class="paper"/>
+      <rect x="713" y="368" width="34" height="34" rx="8" class="paper"/>
+      <rect x="772" y="368" width="34" height="34" rx="8" class="paper"/>
+      <rect x="595" y="619" width="34" height="34" rx="8" class="paper"/>
+      <rect x="654" y="619" width="34" height="34" rx="8" class="paper"/>
+      <rect x="713" y="619" width="34" height="34" rx="8" class="paper"/>
+      <rect x="772" y="619" width="34" height="34" rx="8" class="paper"/>
+      <path d="M656 470 L656 552 L750 511 Z" class="violet" stroke="none"/>
+    </g>
+    <path d="M508 239 L510 289 M515 320 L514 377 M510 408 L512 465 M516 496 L515 553 M509 584 L511 641 M514 672 L513 729 M509 760 L511 785" class="cut"/>
+    <path d="M447 288 L404 267 M478 255 L466 210" class="blue" fill="none"/>
+    <path d="M535 255 L558 216 M573 288 L621 272" class="violet" fill="none"/>
+    <path d="M468 752 L435 788 M557 752 L592 787" class="cut" stroke-width="19"/>
+  </g>
+</svg>

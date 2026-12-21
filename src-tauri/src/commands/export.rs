@@ -1,9 +1,10 @@
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use tauri::{AppHandle, Emitter};
 
 use crate::error::{AppError, AppResult};
-use crate::ffmpeg::{gif, mp4};
+use crate::ffmpeg::{gif, locate::FFMPEG, mp4};
 use crate::history;
 use crate::types::{
     ExportProgressPayload, ExportRequest, ExportResult, ExportSegmentInput, ExportedFile,
@@ -51,6 +52,14 @@ fn run(app: &AppHandle, mut req: ExportRequest) -> AppResult<ExportResult> {
     if req.formats.contains(&OutputFormat::Mp4) && req.mp4_options.is_none() {
         return Err(AppError::Invalid("缺少 mp4Options".into()));
     }
+    if req.reverse {
+        let needs_audio_reverse = req.formats.contains(&OutputFormat::Mp4)
+            && req
+                .mp4_options
+                .as_ref()
+                .is_some_and(|options| options.include_audio);
+        ensure_reverse_filters(needs_audio_reverse)?;
+    }
 
     let stem = source
         .file_stem()
@@ -69,7 +78,8 @@ fn run(app: &AppHandle, mut req: ExportRequest) -> AppResult<ExportResult> {
     for seg in &req.segments {
         let start_ms = history::secs_to_ms(seg.start_seconds);
         let end_ms = history::secs_to_ms(seg.end_seconds);
-        let candidate_stem = history::name_range(&stem, start_ms, end_ms);
+        let candidate_stem =
+            export_stem(&history::name_range(&stem, start_ms, end_ms), req.reverse);
 
         for fmt in &req.formats {
             current += 1;
@@ -88,6 +98,7 @@ fn run(app: &AppHandle, mut req: ExportRequest) -> AppResult<ExportResult> {
                         seg.end_seconds,
                         req.output_width,
                         opts.fps,
+                        req.reverse,
                         &out_path,
                     )
                 }
@@ -100,6 +111,7 @@ fn run(app: &AppHandle, mut req: ExportRequest) -> AppResult<ExportResult> {
                         req.output_width,
                         opts.quality,
                         opts.include_audio,
+                        req.reverse,
                         &out_path,
                     )
                 }
@@ -154,7 +166,10 @@ fn export_merged(
         .map(|seg| (seg.start_seconds, seg.end_seconds))
         .collect::<Vec<_>>();
     let (start_ms, end_ms) = merged_time_bounds(&req.segments);
-    let candidate_stem = format!("{}__merged", history::name_range(stem, start_ms, end_ms));
+    let candidate_stem = export_stem(
+        &format!("{}__merged", history::name_range(stem, start_ms, end_ms)),
+        req.reverse,
+    );
     let segment_index = req.segments.first().map(|seg| seg.index).unwrap_or(0);
 
     let total: u32 = req.formats.len() as u32;
@@ -178,6 +193,7 @@ fn export_merged(
                     &ranges,
                     req.output_width,
                     opts.fps,
+                    req.reverse,
                     &out_path,
                 )
             }
@@ -189,6 +205,7 @@ fn export_merged(
                     req.output_width,
                     opts.quality,
                     opts.include_audio,
+                    req.reverse,
                     &out_path,
                 )
             }
@@ -268,4 +285,48 @@ fn unique_path(dir: &Path, stem: &str, ext: &str) -> PathBuf {
         }
     }
     dir.join(format!("{stem}_{}.{ext}", uuid::Uuid::new_v4()))
+}
+
+fn export_stem(stem: &str, reverse: bool) -> String {
+    if reverse {
+        format!("{stem}__reverse")
+    } else {
+        stem.to_string()
+    }
+}
+
+fn ensure_reverse_filters(needs_audio: bool) -> AppResult<()> {
+    let output = Command::new(&*FFMPEG)
+        .args(["-hide_banner", "-filters"])
+        .output()
+        .map_err(|e| AppError::Ffmpeg(format!("无法检查倒放能力: {e}")))?;
+
+    if !output.status.success() {
+        return Err(AppError::Ffmpeg(format!(
+            "无法读取当前 FFmpeg 的滤镜列表: {}",
+            String::from_utf8_lossy(&output.stderr)
+        )));
+    }
+
+    let filters = String::from_utf8_lossy(&output.stdout);
+    let has_filter = |name: &str| {
+        filters
+            .lines()
+            .flat_map(str::split_whitespace)
+            .any(|token| token == name)
+    };
+
+    if !has_filter("reverse") {
+        return Err(AppError::Ffmpeg(
+            "当前安装的 FFmpeg 不支持 reverse 视频倒放滤镜，请升级 FFmpeg".into(),
+        ));
+    }
+    if needs_audio && !has_filter("areverse") {
+        return Err(AppError::Ffmpeg(
+            "当前安装的 FFmpeg 不支持 areverse 音频倒放滤镜；请升级 FFmpeg，或关闭“包含音频”"
+                .into(),
+        ));
+    }
+
+    Ok(())
 }

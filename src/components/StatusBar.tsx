@@ -1,4 +1,4 @@
-import { basename } from '../lib/format';
+import { basename, formatDetectionProgress } from '../lib/format';
 import type { State } from '../state/useVideoToolState';
 
 interface Props {
@@ -34,7 +34,7 @@ export function StatusBar({ state }: Props) {
             <span>状态</span>
             <strong>
               {detecting
-                ? '识别中…'
+                ? (state.detectionProgress ? formatDetectionProgress(state.detectionProgress) : '识别中…')
                 : detectError
                   ? `识别失败`
                   : shots.length > 0
@@ -84,6 +84,10 @@ export function StatusBar({ state }: Props) {
           <strong>{detectError}</strong>
         </div>
       )}
+      {state.exportErrors.length > 0 && <details className="export-errors">
+        <summary>查看 {state.exportErrors.length} 项导出错误</summary>
+        {state.exportErrors.map((error, i) => <div key={i}>{error}</div>)}
+      </details>}
     </div>
   );
 }

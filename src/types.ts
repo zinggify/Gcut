@@ -36,6 +36,7 @@ export interface ExportRequest {
   sourcePath: string;
   outputDir: string;
   outputWidth: number;
+  reverse: boolean;
   formats: OutputFormat[];
   gifOptions: GifOptions | null;
   mp4Options: Mp4Options | null;
@@ -66,6 +67,7 @@ export interface ExportImagesRequest {
 export interface ExportedImage {
   segmentIndex: number;
   path: string;
+  timeSeconds?: number;
 }
 
 export interface ExportImagesResult {

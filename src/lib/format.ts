@@ -1,3 +1,10 @@
+import type { WebDetectProgress } from './webMedia';
+
+export function formatDetectionProgress(progress: WebDetectProgress) {
+  if (progress.phase === 'scan') return `识别镜头 ${Math.floor(100 * progress.current / Math.max(1, progress.total))}%`;
+  return `${progress.phase === 'captures' ? '截取关键帧' : '生成缩略图'} ${progress.current}/${progress.total}`;
+}
+
 export function formatSeconds(s: number): string {
   if (!Number.isFinite(s) || s < 0) return '0:00.00';
   const min = Math.floor(s / 60);

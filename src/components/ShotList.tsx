@@ -83,7 +83,7 @@ export function ShotList({ state, dispatch }: Props) {
               fontSize: 12,
             }}
           >
-            选择视频并等待分镜识别…
+            {state.detectError ?? (state.detecting ? '正在识别镜头…' : '选择视频开始分镜识别')}
           </div>
         ) : (
           shots.map((shot) => (
@@ -147,7 +147,7 @@ export function ShotList({ state, dispatch }: Props) {
         )}
       </div>
 
-      {videoUrl && (
+      {videoUrl && hover && (
         <video
           ref={hoverVideoRef}
           className="hover-video"

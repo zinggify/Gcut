@@ -84,54 +84,14 @@ fn save_frame_impl(
     let candidate = history::name_frame(&stem, frame_ms);
     let out_path = unique_path(&out_dir, &candidate, ext);
 
-    // 与 export_one (picked branch) 同一套抽帧逻辑：input seek 粗跳 + output seek 精确
-    let t = time_seconds.max(0.0);
-    let head = (t - 0.5).max(0.0);
-    let out_ss = t - head;
-
-    let mut args: Vec<String> = vec![
-        "-hide_banner".into(),
-        "-loglevel".into(),
-        "error".into(),
-        "-y".into(),
-        "-hwaccel".into(),
-        "none".into(),
-        "-ss".into(),
-        format_time(head),
-        "-i".into(),
-        source_path.into(),
-        "-ss".into(),
-        format_time(out_ss),
-        "-vf".into(),
-        format!("scale={clamped_width}:-2:flags=lanczos"),
-        "-frames:v".into(),
-        "1".into(),
-        "-update".into(),
-        "1".into(),
-    ];
-
-    if matches!(format, ImageFormat::Jpg) {
-        let qv = ((100 - clamped_quality) * 30 / 100 + 2).clamp(2, 31);
-        args.push("-q:v".into());
-        args.push(qv.to_string());
-    }
-
-    let out_path_str = out_path
-        .to_str()
-        .ok_or_else(|| AppError::Invalid(format!("输出路径含非法字符: {out_path:?}")))?;
-    args.push(out_path_str.into());
-
-    let result = Command::new(&*FFMPEG)
-        .args(&args)
-        .output()
-        .map_err(|e| AppError::Ffmpeg(format!("启动失败: {e}")))?;
-
-    if !result.status.success() || !out_path.exists() {
-        return Err(AppError::Ffmpeg(format!(
-            "单帧保存失败: {}",
-            String::from_utf8_lossy(&result.stderr)
-        )));
-    }
+    export_frame(
+        source_path,
+        time_seconds,
+        clamped_width,
+        format,
+        clamped_quality,
+        &out_path,
+    )?;
     history::record(
         source,
         &out_path,
@@ -240,8 +200,26 @@ fn export_one(
     quality: u32,
     out_path: &Path,
 ) -> AppResult<()> {
-    let duration = (end - start).max(0.1);
+    if !start.is_finite() || !end.is_finite() || start < 0.0 || end <= start {
+        return Err(AppError::Invalid("图片时间范围无效".into()));
+    }
+    if let Some(t) = picked {
+        if !t.is_finite() {
+            return Err(AppError::Invalid("截图时间无效".into()));
+        }
+        return export_frame(
+            source,
+            t.clamp(start, end),
+            width,
+            format,
+            quality,
+            out_path,
+        );
+    }
 
+    let duration = end - start;
+    let batch = ((duration * 30.0) as u32).clamp(10, 300);
+    // 自动模式：thumbnail filter 在段内挑最有代表性的一帧。
     let mut args: Vec<String> = vec![
         "-hide_banner".into(),
         "-loglevel".into(),
@@ -249,32 +227,14 @@ fn export_one(
         "-y".into(),
         "-hwaccel".into(),
         "none".into(),
+        "-ss".into(),
+        format_time(start),
+        "-to".into(),
+        format_time(end),
+        "-i".into(),
+        source.into(),
     ];
-
-    let vf: String;
-    if let Some(t) = picked {
-        // 用户指定的代表帧：input seek 粗跳到附近 I-frame + output seek 精确定位
-        let t_clamped = t.clamp(start, end);
-        let head = (t_clamped - 0.5).max(0.0);
-        let out_ss = t_clamped - head;
-        args.push("-ss".into());
-        args.push(format_time(head));
-        args.push("-i".into());
-        args.push(source.into());
-        args.push("-ss".into());
-        args.push(format_time(out_ss));
-        vf = format!("scale={width}:-2:flags=lanczos");
-    } else {
-        // 自动模式：thumbnail filter 在段内挑最有代表性的一帧
-        let batch = ((duration * 30.0) as u32).clamp(10, 300);
-        args.push("-ss".into());
-        args.push(format_time(start));
-        args.push("-to".into());
-        args.push(format_time(end));
-        args.push("-i".into());
-        args.push(source.into());
-        vf = format!("thumbnail={batch},scale={width}:-2:flags=lanczos");
-    }
+    let vf = format!("thumbnail={batch},scale={width}:-2:flags=lanczos");
 
     args.push("-vf".into());
     args.push(vf);
@@ -311,6 +271,99 @@ fn export_one(
     Ok(())
 }
 
+/// 精确抽帧；在视频末端没有下一帧时，保存该位置之前的最后一帧。
+fn export_frame(
+    source: &str,
+    time_seconds: f64,
+    width: u32,
+    format: ImageFormat,
+    quality: u32,
+    out_path: &Path,
+) -> AppResult<()> {
+    if !time_seconds.is_finite() {
+        return Err(AppError::Invalid("截图时间无效".into()));
+    }
+    let t = time_seconds.max(0.0);
+    let head = (t - 0.5).max(0.0);
+    let out_ss = t - head;
+    let out_path_str = out_path
+        .to_str()
+        .ok_or_else(|| AppError::Invalid(format!("输出路径含非法字符: {out_path:?}")))?;
+
+    for use_last_frame in [false, true] {
+        let mut args = vec![
+            "-hide_banner".to_string(),
+            "-loglevel".into(),
+            "error".into(),
+            "-y".into(),
+            "-hwaccel".into(),
+            "none".into(),
+            "-ss".into(),
+            format_time(head),
+        ];
+        if use_last_frame {
+            // 保留 seek 点前的已解码帧，低帧率素材末帧可能比 head 更早。
+            args.push("-noaccurate_seek".into());
+        }
+        args.extend(["-i".into(), source.into()]);
+        // FFmpeg 在 duration（以及最后一帧之后）会成功退出但不生成图片。
+        // 此时从临近关键帧重试，用 image2 的 update 保留最后一帧；
+        // 不用 reverse 缓存整段，避免高分辨率截图额外占用大量内存。
+        if !use_last_frame {
+            args.extend([
+                "-ss".into(),
+                format_time(out_ss),
+                "-frames:v".into(),
+                "1".into(),
+            ]);
+        }
+        args.extend([
+            "-vf".into(),
+            if use_last_frame {
+                format!(
+                    "trim=end={:.6},setpts=PTS-STARTPTS,scale={width}:-2:flags=lanczos",
+                    out_ss + 0.000001
+                )
+            } else {
+                format!("scale={width}:-2:flags=lanczos")
+            },
+            "-fps_mode".into(),
+            "passthrough".into(),
+            "-update".into(),
+            "1".into(),
+        ]);
+        if matches!(format, ImageFormat::Jpg) {
+            let qv = ((100 - quality.clamp(1, 100)) * 30 / 100 + 2).clamp(2, 31);
+            args.extend(["-q:v".into(), qv.to_string()]);
+        }
+        args.push(out_path_str.into());
+
+        let result = Command::new(&*FFMPEG)
+            .args(&args)
+            .output()
+            .map_err(|e| AppError::Ffmpeg(format!("启动失败: {e}")))?;
+        if !result.status.success() {
+            let _ = std::fs::remove_file(out_path);
+            return Err(AppError::Ffmpeg(format!(
+                "单帧保存失败: {}",
+                String::from_utf8_lossy(&result.stderr).trim()
+            )));
+        }
+        if std::fs::metadata(out_path).is_ok_and(|m| m.is_file() && m.len() > 0) {
+            return Ok(());
+        }
+        if !use_last_frame {
+            let duration = crate::ffmpeg::probe::read_duration_seconds(source)?;
+            if t > duration + 0.001 {
+                break;
+            }
+        }
+    }
+    Err(AppError::Ffmpeg(format!(
+        "在 {t:.3} 秒附近没有可解码的视频帧，请选择视频范围内的时间点"
+    )))
+}
+
 fn unique_path(dir: &Path, stem: &str, ext: &str) -> PathBuf {
     let first = dir.join(format!("{stem}.{ext}"));
     if !first.exists() {
@@ -327,4 +380,91 @@ fn unique_path(dir: &Path, stem: &str, ext: &str) -> PathBuf {
 
 fn format_time(sec: f64) -> String {
     format!("{sec:.3}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires local FFmpeg"]
+    fn frame_export_keeps_first_frame_and_can_save_at_video_end() {
+        let dir = std::env::temp_dir().join(format!("gcut-frame-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let source = dir.join("low-frame-rate.mp4");
+        let generated = Command::new(&*FFMPEG)
+            .args([
+                "-v",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=red:s=160x90:r=1:d=1",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=blue:s=160x90:r=1:d=1",
+                "-filter_complex",
+                "[0:v][1:v]concat=n=2:v=1:a=0",
+                "-c:v",
+                "libx264",
+            ])
+            .arg(&source)
+            .output()
+            .unwrap();
+        assert!(
+            generated.status.success(),
+            "{}",
+            String::from_utf8_lossy(&generated.stderr)
+        );
+
+        for (time, channel) in [(0.0, 0), (1.0, 2), (2.0, 2)] {
+            let output = dir.join(format!("frame-{time}.png"));
+            export_frame(
+                source.to_str().unwrap(),
+                time,
+                160,
+                ImageFormat::Png,
+                90,
+                &output,
+            )
+            .unwrap();
+            let pixels = Command::new(&*FFMPEG)
+                .args(["-v", "error", "-i"])
+                .arg(&output)
+                .args([
+                    "-vf",
+                    "scale=1:1",
+                    "-pix_fmt",
+                    "rgb24",
+                    "-f",
+                    "rawvideo",
+                    "-",
+                ])
+                .output()
+                .unwrap();
+            assert!(pixels.status.success());
+            assert_eq!(pixels.stdout.len(), 3);
+            assert!(
+                pixels.stdout[channel] > 200,
+                "wrong frame at {time}: {:?}",
+                pixels.stdout
+            );
+        }
+        let missing = dir.join("past-end.png");
+        let error = export_frame(
+            source.to_str().unwrap(),
+            20.0,
+            160,
+            ImageFormat::Png,
+            90,
+            &missing,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("没有可解码的视频帧"));
+        assert!(!missing.exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

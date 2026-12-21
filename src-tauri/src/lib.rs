@@ -15,6 +15,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
             commands::detect::detect_video_shots,
+            commands::preview::prepare_video_preview,
             commands::export::export_shot_segments,
             commands::export_images::export_shot_images,
             commands::export_images::save_single_frame,

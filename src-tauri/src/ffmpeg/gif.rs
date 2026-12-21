@@ -16,12 +16,13 @@ pub fn export_gif(
     end: f64,
     width: u32,
     fps: u32,
+    reverse: bool,
     out_path: &Path,
 ) -> AppResult<()> {
     let temp_seg = tmp_segment_path();
     let result = (|| {
         cut_video_segment(source, start, end, &temp_seg)?;
-        render_gif_from_video(&temp_seg, width, fps, out_path)
+        render_gif_from_video(&temp_seg, width, fps, reverse, out_path)
     })();
 
     let _ = std::fs::remove_file(&temp_seg);
@@ -33,6 +34,7 @@ pub fn export_gif_segments(
     ranges: &[(f64, f64)],
     width: u32,
     fps: u32,
+    reverse: bool,
     out_path: &Path,
 ) -> AppResult<()> {
     if ranges.is_empty() {
@@ -49,7 +51,7 @@ pub fn export_gif_segments(
         }
 
         concat::concat_mp4_files(&temp_segments, &merged)?;
-        render_gif_from_video(&merged, width, fps, out_path)
+        render_gif_from_video(&merged, width, fps, reverse, out_path)
     })();
 
     for temp in &temp_segments {
@@ -111,10 +113,18 @@ fn cut_video_segment(source: &str, start: f64, end: f64, out_segment: &Path) -> 
     Ok(())
 }
 
-fn render_gif_from_video(input: &Path, width: u32, fps: u32, out_path: &Path) -> AppResult<()> {
+fn render_gif_from_video(
+    input: &Path,
+    width: u32,
+    fps: u32,
+    reverse: bool,
+    out_path: &Path,
+) -> AppResult<()> {
     let palette = tmp_palette_path();
     let input_str = input.to_string_lossy().to_string();
     let palette_str = palette.to_string_lossy().to_string();
+
+    let reverse_filter = if reverse { ",reverse" } else { "" };
 
     // Step 2a: 在临时 mp4 上跑 palettegen
     let pass1 = Command::new(&*FFMPEG)
@@ -126,7 +136,7 @@ fn render_gif_from_video(input: &Path, width: u32, fps: u32, out_path: &Path) ->
             "-i",
             &input_str,
             "-vf",
-            &format!("fps={fps},scale={width}:-2:flags=lanczos,palettegen=stats_mode=full"),
+            &format!("fps={fps}{reverse_filter},scale={width}:-2:flags=lanczos,palettegen=stats_mode=full"),
             &palette_str,
         ])
         .output()
@@ -153,7 +163,7 @@ fn render_gif_from_video(input: &Path, width: u32, fps: u32, out_path: &Path) ->
             &palette_str,
             "-lavfi",
             &format!(
-                "fps={fps},scale={width}:-2:flags=lanczos[x];[x][1:v]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle"
+                "fps={fps}{reverse_filter},scale={width}:-2:flags=lanczos[x];[x][1:v]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle"
             ),
             out_path.to_str().ok_or_else(|| {
                 AppError::Invalid(format!("输出路径含非法字符: {out_path:?}"))

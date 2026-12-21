@@ -63,6 +63,7 @@ export function ShotRow({
       <input
         type="checkbox"
         className="check"
+        aria-label={`选择镜头 ${shot.index}`}
         checked={selected}
         onChange={onToggle}
         onClick={(e) => e.stopPropagation()}

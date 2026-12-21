@@ -88,6 +88,8 @@ pub struct ExportRequest {
     pub source_path: String,
     pub output_dir: String,
     pub output_width: u32,
+    #[serde(default)]
+    pub reverse: bool,
     pub formats: Vec<OutputFormat>,
     pub gif_options: Option<GifOptions>,
     pub mp4_options: Option<Mp4Options>,

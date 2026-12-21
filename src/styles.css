@@ -378,11 +378,25 @@ select:focus {
   justify-content: center;
   background: #000;
   overflow: hidden;
+  position: relative;
 }
 
 .shot-editor .preview video {
   max-width: 100%;
   max-height: 100%;
+}
+
+.shot-editor .preview .reverse-badge {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  padding: 4px 8px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.68);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: #fff;
+  font-size: 11px;
+  pointer-events: none;
 }
 
 .shot-editor .preview .empty {
@@ -593,6 +607,7 @@ select:focus {
 }
 
 .player-stage {
+  position: relative;
   flex: 1;
   display: flex;
   align-items: center;
@@ -604,6 +619,24 @@ select:focus {
 .player-stage video {
   max-width: 100%;
   max-height: 100%;
+}
+
+.preview-status {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 32px;
+  text-align: center;
+  overflow-wrap: anywhere;
+  color: var(--text-1);
+  background: var(--bg-0);
+  font-size: 13px;
+}
+
+.preview-status[role='alert'] {
+  color: var(--danger);
 }
 
 .player-controls {
@@ -714,3 +747,154 @@ select:focus {
 ::-webkit-scrollbar-track {
   background: transparent;
 }
+
+/* Shared browser workspace */
+.browser-app {
+  --bg-0: #101217;
+  --bg-1: #191c23;
+  --bg-2: #21252e;
+  --bg-3: #2b303d;
+  --border: #353b48;
+  --text-1: #b6bdcb;
+  --text-2: #949dac;
+  --accent: #95beff;
+  background: var(--bg-0);
+  min-height: 100svh;
+}
+.browser-app .top-bar {
+  min-height: 60px;
+  padding: 10px clamp(16px, 3.6vw, 56px);
+  gap: 10px;
+}
+.browser-app .brand, .share-link, .web-history > button, .history-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.browser-app .brand {
+  font-size: 20px;
+  letter-spacing: -.05em;
+  white-space: nowrap;
+}
+.browser-app .brand svg { color: var(--accent); margin-right: 3px; }
+.browser-app .mode-switch { margin-left: 18px; }
+.web-history { position: relative; }
+.history-popover {
+  position: absolute;
+  z-index: 12;
+  right: 0;
+  top: calc(100% + 10px);
+  width: min(350px, 90vw);
+  padding: 16px;
+  background: var(--bg-1);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  box-shadow: 0 16px 46px #0008;
+}
+.history-head { display: flex; justify-content: space-between; }
+.history-head button { display: grid; place-items: center; }
+.history-popover ul { list-style: none; margin: 12px 0; padding: 0; max-height: 280px; overflow: auto; }
+.history-popover li { padding: 7px 0; border-bottom: 1px solid var(--border); display: grid; gap: 2px; }
+.history-popover li span { overflow-wrap: anywhere; }
+.history-popover time, .history-popover p, .download-hint { font-size: 12px; color: var(--text-2); }
+.browser-app button:focus-visible, .browser-app select:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.browser-app .work-area { min-height: 0; }
+.browser-app .track, .browser-app .handle, .browser-app .full-timeline { touch-action: none; }
+.browser-app .top-bar, .browser-app .status-bar { flex-wrap: wrap; }
+.browser-app .status-bar strong { overflow-wrap: anywhere; }
+.browser-app .shot-list { width: clamp(250px, 27vw, 370px); }
+.browser-app .export-panel .subgroup { flex-wrap: wrap; }
+.browser-app .timeline .inputs { flex-wrap: wrap; }
+.browser-app .export-errors { color: var(--danger); }
+.browser-app .export-errors summary { cursor: pointer; }
+.web-start {
+  margin: auto;
+  width: min(870px, 100%);
+  padding: 46px 32px;
+  overflow: auto;
+}
+.start-kicker { display: flex; gap: 9px; align-items: center; color: var(--accent); font: 600 11px/1.4 ui-monospace, monospace; letter-spacing: .11em; }
+.start-kicker i { width: 22px; height: 2px; background: var(--accent); }
+.start-intro h1 { margin: 12px 0 6px; color: #f3f5fa; font-size: clamp(30px, 4.5vw, 48px); line-height: 1.24; letter-spacing: -.045em; }
+.start-intro p, .start-guides p { color: var(--text-1); margin: 0; line-height: 1.7; }
+.start-intro p { font-size: 15px; }
+.import-zone {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  width: 100%;
+  min-height: 236px;
+  gap: 10px;
+  padding: 28px 16px;
+  margin: 26px 0 20px;
+  border: 1px solid #46556d;
+  border-radius: 12px;
+  background: radial-gradient(ellipse at 50% 100%, #243248 0%, #1b212b 60%, #191d24 100%);
+}
+.import-zone::before {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+  z-index: -1;
+  inset: 0;
+  background-image: radial-gradient(circle, #9eb8dc2b .9px, transparent 1px);
+  background-size: 13px 13px;
+  mask-image: linear-gradient(90deg, #000, transparent 35%, transparent 65%, #000);
+}
+.import-zone:hover:not(:disabled) { background: #202936; }
+.import-zone strong { font-size: 20px; letter-spacing: -.02em; }
+.import-symbol { color: var(--accent); width: 56px; height: 54px; border-radius: 12px; border: 1px solid #48566d; background: #29364b; display: grid; place-items: center; }
+.import-types { color: var(--text-1); font-size: 12px; }
+.import-action { display: inline-flex; align-items: center; gap: 9px; font-size: 14px; font-weight: 600; padding: 9px 15px; margin-top: 5px; color: #152943; background: var(--accent); border-radius: 6px; }
+.start-guides { display: grid; grid-template-columns: repeat(2, 1fr); gap: 26px; margin-bottom: 23px; }
+.start-guides > div { display: flex; gap: 12px; padding: 13px 0; }
+.start-guides > div > svg { color: var(--accent); width: 19px; height: 19px; margin-top: 2px; flex: none; }
+.start-guides h2 { font-size: 15px; margin: 0 0 5px; }
+.start-guides p { font-size: 13px; }
+.start-note { display: flex; align-items: center; gap: 9px; color: var(--text-2); border-top: 1px solid var(--border); padding-top: 17px; font-size: 12px; }
+.browser-app .shot-editor .preview video, .browser-app .player-stage video { width: 100%; height: 100%; object-fit: contain; }
+@media (max-width: 760px) {
+  .browser-app { min-height: 100svh; height: auto; overflow: visible; }
+  .browser-app .top-bar { padding: 10px 13px; gap: 6px; }
+  .browser-app .top-bar .mode-switch { margin-left: 5px; }
+  .browser-app .mode-switch .label { display: none; }
+  .browser-app .top-bar button { padding: 5px 7px; }
+  .browser-app .web-history > button span, .browser-app .share-link span { display: none; }
+  .browser-app .brand { font-size: 16px; }
+  .browser-app .brand svg { width: 18px; margin: 0; }
+  .web-start { padding: 35px 20px; }
+  .start-guides { grid-template-columns: 1fr; gap: 0; }
+  .browser-app .export-panel { padding: 10px; }
+  .browser-app .export-panel .row { gap: 8px; }
+  .browser-app .export-panel .subgroup { flex: 1 1 100%; min-width: 0; padding: 6px 8px; gap: 8px; }
+  .browser-app .status-bar { gap: 7px 13px; padding: 7px 10px; }
+  .browser-app .status-bar .pill { max-width: 100%; }
+  .browser-app .work-area, .browser-app .keyframe-workspace { flex-direction: column; overflow: visible; }
+  .browser-app .shot-list, .browser-app .captured-list { width: 100%; height: auto; max-height: 26svh; border-right: 0; }
+  .browser-app .shot-editor, .browser-app .keyframe-player { overflow: visible; }
+  .browser-app .player-stage, .browser-app .shot-editor .preview { height: clamp(180px, 52vw, 340px); flex: none; }
+  .browser-app .shot-editor .timeline { padding: 13px; }
+  .browser-app .shot-editor .timeline .inputs { gap: 8px; }
+  .browser-app .shot-editor .timeline .inputs input { width: 67px; }
+  .browser-app .player-controls { flex-wrap: wrap; gap: 7px; }
+  .browser-app .history-popover { position: fixed; right: 10px; top: 53px; }
+  .browser-app .hover-video { display: none !important; }
+}
+
+.download-list { padding: 10px 16px; background: var(--bg-2); border-bottom: 1px solid var(--border); }
+.download-list-header { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.download-list-header strong { font-size: 14px; }
+.download-list-header p { margin: 2px 0; font-size: 12px; color: var(--text-1); }
+.download-list-header button { white-space: nowrap; }
+.download-batches { max-height: min(20vh, 170px); overflow-y: auto; margin-top: 5px; }
+.download-batches h3 { margin: 6px 0; font-size: 12px; color: var(--text-1); overflow-wrap: anywhere; }
+.download-batches ul { display: flex; flex-wrap: wrap; gap: 5px 12px; list-style: none; margin: 0; padding: 0; }
+.download-batches li { max-width: 100%; display: flex; align-items: center; gap: 5px; }
+.download-batches button { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 4px 7px; font-size: 12px; color: var(--accent); }
+.download-batches button svg, .download-batches small { flex: none; }
+.download-batches button span { overflow-wrap: anywhere; text-align: left; }
+.download-batches small { color: var(--text-2); }

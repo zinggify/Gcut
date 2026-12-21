@@ -1,6 +1,6 @@
 [package]
 name = "gifcut"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "切动 - GIF & MP4 shot cutter"
 authors = ["zyy"]

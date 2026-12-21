@@ -1,5 +1,7 @@
-import { FolderOpen, Download, ExternalLink } from 'lucide-react';
+import { FolderOpen, Download, ExternalLink, Rewind } from 'lucide-react';
 import { openPath } from '@tauri-apps/plugin-opener';
+import { isBrowser } from '../lib/runtime';
+import { canPickWebFolder } from '../lib/webDownload';
 import type { Mp4Quality, ImageFormat } from '../types';
 import type { Action, State } from '../state/useVideoToolState';
 
@@ -33,6 +35,7 @@ export function ExportPanel({ state, dispatch, onPickOutputDir, onExport }: Prop
     mp4,
     image,
     mergeSegments,
+    reverse,
     outputDir,
     selectedIds,
     exporting,
@@ -43,6 +46,12 @@ export function ExportPanel({ state, dispatch, onPickOutputDir, onExport }: Prop
     anyFormat && outputDir !== null && selectedIds.size > 0 && !exporting;
   const currentWidth = isImageMode ? imageWidth : outputWidth;
   const widthOptions = isImageMode ? IMAGE_WIDTHS : VIDEO_WIDTHS;
+  const fileCount = isImageMode
+    ? state.capturedFrames.length
+    : (mergeSegments && selectedIds.size > 0 ? 1 : selectedIds.size) * (Number(formats.gif) + Number(formats.mp4));
+  const browserSaveHint = fileCount === 1
+    ? '单个文件直接下载'
+    : isBrowser && canPickWebFolder() ? '多个文件保存到新建子文件夹' : '多个文件可逐个下载';
   const dispatchWidth = (v: number) =>
     dispatch(
       isImageMode
@@ -90,16 +99,28 @@ export function ExportPanel({ state, dispatch, onPickOutputDir, onExport }: Prop
         )}
 
         {!isImageMode && (
-          <label title="按列表顺序把选中的分段拼成一个文件">
-            <input
-              type="checkbox"
-              checked={mergeSegments}
-              onChange={(e) =>
-                dispatch({ type: 'setMergeSegments', v: e.target.checked })
-              }
-            />
-            合并选中
-          </label>
+          <>
+            <label title="让导出的画面倒序播放；MP4 音频也会同步倒放">
+              <input
+                type="checkbox"
+                checked={reverse}
+                onChange={(e) =>
+                  dispatch({ type: 'setReverse', v: e.target.checked })
+                }
+              />
+              <Rewind size={13} /> 倒放
+            </label>
+            <label title="按列表顺序把选中的分段拼成一个文件">
+              <input
+                type="checkbox"
+                checked={mergeSegments}
+                onChange={(e) =>
+                  dispatch({ type: 'setMergeSegments', v: e.target.checked })
+                }
+              />
+              合并选中
+            </label>
+          </>
         )}
 
         <label>
@@ -120,16 +141,18 @@ export function ExportPanel({ state, dispatch, onPickOutputDir, onExport }: Prop
 
         <div style={{ flex: 1 }} />
 
-        <div className="out-dir" title={outputDir ?? ''}>
+        {isBrowser ? <span className="download-hint">{browserSaveHint}</span> : <><div className="out-dir" title={outputDir ?? ''}>
           {outputDir ?? '未选择输出目录'}
         </div>
         <button onClick={onPickOutputDir} disabled={exporting}>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
             <FolderOpen size={14} /> 选择
           </span>
-        </button>
+        </button></>}
 
-        {isImageMode ? (
+        {isBrowser && isImageMode ? <button className="primary" disabled={!state.capturedFrames.length || exporting} onClick={onExport}>
+          {exporting ? '保存中…' : `保存图片 (${state.capturedFrames.length})`}
+        </button> : isImageMode ? (
           <button
             onClick={() => {
               if (outputDir) openPath(outputDir).catch(() => {});
@@ -187,7 +210,7 @@ export function ExportPanel({ state, dispatch, onPickOutputDir, onExport }: Prop
               </label>
             )}
             <span style={{ color: 'var(--text-2)', fontSize: 11 }}>
-              在时间轴上右键 = 截取那一帧到输出目录
+              {isBrowser ? '可保存单张图片，也可一起导出所有截图' : '在时间轴上右键 = 截取那一帧到输出目录'}
             </span>
           </div>
         </div>

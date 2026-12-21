@@ -1,4 +1,6 @@
+import type { WebDetectProgress } from '../lib/webMedia';
 import { useReducer } from 'react';
+import { isBrowser } from '../lib/runtime';
 import type {
   ShotInState,
   ShotSegment,
@@ -14,12 +16,16 @@ export interface State {
   sourcePath: string | null;
   videoUrl: string | null;
   videoDurationSec: number;
+  previewPreparing: boolean;
+  previewConverted: boolean;
+  previewError: string | null;
 
   shots: ShotInState[];
   selectedIds: Set<string>;
   activeShotId: string | null;
 
   detecting: boolean;
+  detectionProgress: WebDetectProgress | null;
   detectError: string | null;
   detectMode: DetectMode;
 
@@ -31,6 +37,7 @@ export interface State {
   imageWidth: number;
   formats: { gif: boolean; mp4: boolean };
   mergeSegments: boolean;
+  reverse: boolean;
   gif: { fps: number };
   mp4: { quality: Mp4Quality; includeAudio: boolean };
   image: { format: ImageFormat; quality: number };
@@ -54,6 +61,7 @@ interface PersistedSettings {
   imageWidth: number;
   formats: { gif: boolean; mp4: boolean };
   mergeSegments: boolean;
+  reverse: boolean;
   gif: { fps: number };
   mp4: { quality: Mp4Quality; includeAudio: boolean };
   image: { format: ImageFormat; quality: number };
@@ -64,8 +72,9 @@ const DEFAULT_SETTINGS: PersistedSettings = {
   outputDir: null,
   outputWidth: 640,
   imageWidth: 1920,
-  formats: { gif: true, mp4: false },
+  formats: isBrowser ? { gif: false, mp4: true } : { gif: true, mp4: false },
   mergeSegments: false,
+  reverse: false,
   gif: { fps: 15 },
   mp4: { quality: 'standard', includeAudio: true },
   image: { format: 'jpg', quality: 95 },
@@ -84,6 +93,7 @@ function loadSettings(): PersistedSettings {
       imageWidth: parsed.imageWidth ?? DEFAULT_SETTINGS.imageWidth,
       formats: parsed.formats ?? DEFAULT_SETTINGS.formats,
       mergeSegments: parsed.mergeSegments ?? DEFAULT_SETTINGS.mergeSegments,
+      reverse: parsed.reverse ?? DEFAULT_SETTINGS.reverse,
       gif: parsed.gif ?? DEFAULT_SETTINGS.gif,
       mp4: parsed.mp4 ?? DEFAULT_SETTINGS.mp4,
       image: parsed.image ?? DEFAULT_SETTINGS.image,
@@ -103,6 +113,7 @@ export function saveSettings(state: State) {
       imageWidth: state.imageWidth,
       formats: state.formats,
       mergeSegments: state.mergeSegments,
+      reverse: state.reverse,
       gif: state.gif,
       mp4: state.mp4,
       image: state.image,
@@ -120,18 +131,23 @@ export const initialState: State = {
   sourcePath: null,
   videoUrl: null,
   videoDurationSec: 0,
+  previewPreparing: false,
+  previewConverted: false,
+  previewError: null,
   shots: [],
   selectedIds: new Set(),
   activeShotId: null,
   detecting: false,
+  detectionProgress: null,
   detectError: null,
   detectMode: loaded.detectMode,
   dragActive: false,
-  outputDir: loaded.outputDir,
+  outputDir: isBrowser ? '浏览器下载' : loaded.outputDir,
   outputWidth: loaded.outputWidth,
   imageWidth: loaded.imageWidth,
   formats: loaded.formats,
   mergeSegments: loaded.mergeSegments,
+  reverse: loaded.reverse,
   gif: loaded.gif,
   mp4: loaded.mp4,
   image: loaded.image,
@@ -145,11 +161,15 @@ export const initialState: State = {
 
 export type Action =
   | { type: 'reset' }
-  | { type: 'setSource'; path: string; url: string }
+  | { type: 'setSource'; path: string }
+  | { type: 'previewStart' }
+  | { type: 'previewReady'; url: string; duration: number; converted: boolean }
+  | { type: 'previewFail'; error: string }
   | { type: 'setVideoDuration'; sec: number }
   | { type: 'setDetectMode'; mode: DetectMode }
   | { type: 'setDragActive'; v: boolean }
   | { type: 'detectStart' }
+  | { type: 'detectProgress'; progress: WebDetectProgress }
   | { type: 'detectSuccess'; shots: ShotSegment[] }
   | { type: 'detectFail'; error: string }
   | { type: 'toggleShot'; id: string }
@@ -162,6 +182,7 @@ export type Action =
   | { type: 'setOutputDir'; dir: string }
   | { type: 'toggleFormat'; fmt: 'gif' | 'mp4' }
   | { type: 'setMergeSegments'; v: boolean }
+  | { type: 'setReverse'; v: boolean }
   | { type: 'setOutputWidth'; v: number }
   | { type: 'setImageWidth'; v: number }
   | { type: 'setGifFps'; v: number }
@@ -173,8 +194,10 @@ export type Action =
   | { type: 'exportStart'; total: number }
   | { type: 'exportProgress'; current: number }
   | { type: 'exportDone'; result: ExportResult }
+  | { type: 'webSaveRecorded'; count: number }
+  | { type: 'webExportFinished'; notice: string; errors: string[] }
   | { type: 'exportFail'; error: string }
-  | { type: 'addCaptured'; time: number; path: string }
+  | { type: 'addCaptured'; frames: CapturedFrame[] }
   | { type: 'removeCaptured'; id: string }
   | { type: 'clearCaptured' }
   | { type: 'toast'; kind: 'success' | 'error' | 'info'; text: string }
@@ -191,6 +214,7 @@ function reducer(state: State, action: Action): State {
         imageWidth: state.imageWidth,
         formats: state.formats,
         mergeSegments: state.mergeSegments,
+        reverse: state.reverse,
         gif: state.gif,
         mp4: state.mp4,
         image: state.image,
@@ -201,7 +225,12 @@ function reducer(state: State, action: Action): State {
       return {
         ...state,
         sourcePath: action.path,
-        videoUrl: action.url,
+        videoUrl: null,
+        previewPreparing: true,
+        previewConverted: false,
+        previewError: null,
+        detecting: false,
+        detectionProgress: null,
         shots: [],
         selectedIds: new Set(),
         activeShotId: null,
@@ -214,6 +243,22 @@ function reducer(state: State, action: Action): State {
         capturedFrames: [],
         toast: null,
       };
+
+    case 'previewStart':
+      return { ...state, videoUrl: null, previewPreparing: true, previewError: null };
+
+    case 'previewReady':
+      return {
+        ...state,
+        videoUrl: action.url,
+        videoDurationSec: action.duration,
+        previewPreparing: false,
+        previewConverted: action.converted,
+        previewError: null,
+      };
+
+    case 'previewFail':
+      return { ...state, previewPreparing: false, previewError: action.error };
 
     case 'setVideoDuration':
       return { ...state, videoDurationSec: action.sec };
@@ -229,6 +274,7 @@ function reducer(state: State, action: Action): State {
       return {
         ...state,
         detecting: true,
+        detectionProgress: null,
         detectError: null,
         shots: [],
         selectedIds: new Set(),
@@ -238,6 +284,10 @@ function reducer(state: State, action: Action): State {
         exportProgress: null,
         exporting: false,
       };
+
+    case 'detectProgress':
+      if (action.progress.sourcePath !== state.sourcePath) return state;
+      return { ...state, detectionProgress: action.progress };
 
     case 'detectSuccess': {
       const shotsInState: ShotInState[] = action.shots.map((s) => ({
@@ -362,6 +412,9 @@ function reducer(state: State, action: Action): State {
     case 'setMergeSegments':
       return { ...state, mergeSegments: action.v };
 
+    case 'setReverse':
+      return { ...state, reverse: action.v };
+
     case 'setOutputWidth':
       return { ...state, outputWidth: action.v };
 
@@ -431,11 +484,24 @@ function reducer(state: State, action: Action): State {
         },
       };
 
+    case 'webSaveRecorded':
+      return { ...state, exportedCount: state.exportedCount + action.count };
+
+    case 'webExportFinished':
+      return {
+        ...state,
+        exporting: false,
+        exportProgress: null,
+        exportErrors: action.errors,
+        toast: { kind: action.errors.length ? 'error' : 'info', text: action.notice },
+      };
+
     case 'exportFail':
       return {
         ...state,
         exporting: false,
         exportProgress: null,
+        exportErrors: [action.error],
         toast: { kind: 'error', text: `导出失败：${action.error}` },
       };
 
@@ -443,16 +509,8 @@ function reducer(state: State, action: Action): State {
       return { ...state, toast: { kind: action.kind, text: action.text } };
 
     case 'addCaptured': {
-      const id =
-        typeof crypto !== 'undefined' && crypto.randomUUID
-          ? crypto.randomUUID()
-          : `cap-${Math.random().toString(36).slice(2)}`;
-      const captured: CapturedFrame = {
-        id,
-        timeSeconds: action.time,
-        path: action.path,
-      };
-      const next = [...state.capturedFrames, captured].sort(
+      if (!action.frames.length) return state;
+      const next = [...state.capturedFrames, ...action.frames].sort(
         (a, b) => a.timeSeconds - b.timeSeconds
       );
       return { ...state, capturedFrames: next };
