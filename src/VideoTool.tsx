@@ -354,8 +354,8 @@ export function VideoTool() {
       </TopBar>
       {!state.sourcePath ? <WebStart onPick={onPickVideo} /> : <>
       <StatusBar state={state} />
-      {isBrowser && <WebDownloadList key={sourceGeneration.current} />}
-      <div className="work-area" ref={workspace} key={sourceGeneration.current}>
+      {isBrowser && <WebDownloadList key={'downloads-' + sourceGeneration.current} />}
+      <div className="work-area" ref={workspace} key={'editor-' + sourceGeneration.current}>
         <KeyframeWorkspace active={state.detectMode === 'keyframe'}
           state={state} dispatch={dispatch} onPreviewError={onPreviewError} webFolder={webFolder} />
         {state.detectMode === 'scene' && <ShotEditor state={state} dispatch={dispatch} onPreviewError={onPreviewError} webFolder={webFolder} />}
