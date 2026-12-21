@@ -1,126 +1,135 @@
 # G · Cut
 
-macOS 视频分镜与关键帧抓取工具。两种工作模式：
+把一段视频拆成镜头，挑出需要的片段导出为 **MP4 / GIF**，或逐镜截取 **JPG / PNG**，做成分镜参考图。网页版和 macOS 桌面版都在本机处理视频。
 
-- **场景变化** — 自动识别镜头切，按段批量导出 GIF / MP4
-- **关键帧** — 完整视频时间轴 + 拖动预览 + 右键截单帧（PNG / JPG）
+**[打开网页版](https://gcut-studio.zy10112029.chatgpt.site/)** · [下载示例视频](docs/examples/voyage.mp4?raw=true) · [截取关键帧](#截取关键帧) · [使用桌面版](#使用桌面版) · [从源码运行](#从源码运行)
 
-## 系统要求
+![场景变化工作区，左侧勾选了热气球和帆船，右侧正在调整热气球镜头的起止时间](docs/images/scenes.png)
 
-- **macOS 11+**（Apple Silicon / Intel 均可）
-- **ffmpeg / ffprobe** 必须在 PATH 中
-  - 安装：`brew install ffmpeg`
-  - 程序按以下顺序查找：`$GIFCUT_FFMPEG` 环境变量 → `/opt/homebrew/bin` → `/usr/local/bin` → `/usr/bin`
+## 把两个镜头剪成一条 MP4
 
-## 使用
+试着把热气球接到帆船，跳过中间的雪山。上图就是导出前的设置。
 
-打开 `G · Cut.app`，**拖入视频**到窗口或点右上「选择视频」。
+1. **导入视频。** 在网页版顶部选「场景变化」，把示例文件 `voyage.mp4` 拖进页面，或点「选择视频」。这段 12 秒的短片会拆成 6 个镜头。
+2. **预览并选片。** 点左侧的 `#02` 热气球，右侧会循环预览。勾选 `#02` 和 `#04` 帆船前的复选框，确认顶部显示「已选 2」。只点缩略图不会选中镜头。
+3. **修剪热气球镜头。** 拖动时间轴两端的蓝色滑块，或在下方把「开始」填为 `2.25` 秒、「结束」填为 `3.75` 秒，按回车确认。保留的片段长 1.50 秒。点「还原」可以恢复原始范围。
+4. **合并导出。** 输出格式只选 MP4，勾选「合并选中」和「包含音频」，关闭「倒放」。分辨率选 `1280px`，质量选「标准」，点「合并导出 (2)」。
 
-支持格式：`mp4 / mov / m4v / mkv / webm / avi`
+浏览器会下载 **一个约 3.46 秒的 MP4**。播放时先看到热气球，接着是帆船。预览默认静音，导出的文件保留了示例音乐。
 
-### 场景变化模式（默认）
+<details>
+<summary>查看网页版的导入页面</summary>
 
-1. 拖入视频 → 自动识别分镜，左侧列出每段
-2. 勾选要导出的段
-3. 顶部选 **GIF / MP4**（可同时勾），调分辨率 / FPS / MP4 质量 / 是否含音频
-4. 选输出目录，点「导出」
+![初始页面，可把视频拖入中央区域或点选择视频](docs/images/import.png)
 
-每段在右侧时间轴里可以**拖蓝色 handle** 精修起止；按下空白处可 scrub 预览；右键空白处单独保存当前帧。
+</details>
 
-### 关键帧模式
+### 分别保存还是合并
 
-切到顶部「关键帧」。如果有视频和输出目录，**进入即自动跑一遍**：
-- 后台跑场景检测拆分镜
-- 每段挑直方图最稳定（最清晰静止）的一帧 → JPG / PNG
-- 全部保存到输出目录 + 左侧列出
+| 想得到的结果 | 怎么操作 |
+| --- | --- |
+| 两个独立文件 | 勾选 `#02` 和 `#04`，只选 MP4，取消「合并选中」，点「导出 (2)」。 |
+| 同时导出 GIF 和 MP4 | 两种格式都勾选。上面的两个镜头分开导出会得到 4 个文件，勾选「合并选中」会得到 2 个。 |
+| 把误拆的连续镜头接回去 | 在左侧把 `#02` 拖到 `#04` 上。列表会把 `#02` 到 `#04` 连成一段，**包含中间的雪山**。要跳过雪山，请用顶部的「合并选中」。 |
 
-不满意时：
-- 左侧每张 **🗑** = 删除（连同磁盘文件）
-- 中间播放器拖动底部时间轴 = scrub 预览
-- **底部时间轴右键** = 截取那一帧补充到列表
-- 顶部「自动截取」可手动再跑一次
-- 顶部「截取当前帧」用当前播放位置截一张
+「导出」按钮是灰色时，检查是否至少勾选了一个镜头和一种格式。镜头列表上方的「清空」只取消勾选。右上角的「清空」会移除当前视频和编辑结果，回到导入页。
 
-参数：JPG / PNG、图片宽度（480 ~ 3840）、JPG 质量。设置自动持久化。
+### 导出倒放 GIF
 
-## 关键设计
+沿用上面修剪好的范围，只勾选 `#02`，取消「合并选中」。输出格式只选 GIF，分辨率选 `480px`，FPS 选 `12`，勾选「倒放」后点「导出 (1)」。下面是实际导出的 18 帧动图。
 
-| | 场景变化 | 关键帧 |
-|---|---|---|
-| 输入 | 视频 | 视频 |
-| 分析 | scene 切换检测 | 不分析（手动）或场景检测后选静帧（自动） |
-| 输出 | GIF / MP4 片段 | PNG / JPG 单帧图片 |
-| 分辨率 | 跟视频 width（GIF 和 MP4 共享） | 独立 imageWidth |
-| FPS | GIF 可调；MP4 跟原视频 | — |
+![热气球倒放示例，画面宽 480 像素](docs/examples/balloons-reverse.gif)
 
-## 抗黑帧
+GIF 和 MP4 共用输出宽度，FPS 只影响 GIF。MP4 可以选择「高质量」「标准」或「小体积」。合并后倒放会把整条视频反过来播放，保留的音频也会一起倒放。
 
-老版本 GIF/MP4 偶有第一帧黑屏（ffmpeg seek 落在 GOP 中间吐半解码帧）。当前实现：
+## 截取关键帧
 
-- `trim` filter 在 video graph 内部精确切，**不依赖 -ss seek 精度**
-- input seek 到段前 5s 做 decoder 预热
-- `+genpts +discardcorrupt + avoid_negative_ts make_zero` 重整时间戳
-- `-hwaccel none` 禁用 macOS VideoToolbox 硬解（部分视频硬解开头有 1-2 帧不完整）
+切换到「关键帧」，G · Cut 会从原片的每个镜头各挑一张图。即使之前只勾选了两个镜头，示例视频仍会得到 6 张图。
 
-视频本身的 fade-in 黑帧（源就是黑的）无法救，需要在时间轴上手动把起点往后挪几帧。
+![关键帧工作区，左侧列出自动截取的六张图，右侧播放位置停在帆船出现的第 7.25 秒](docs/images/keyframes.png)
 
-## 开发
+- **保存整组**　点右上角「保存图片 (6)」。只要一张时，点左侧对应行的下载图标。三角按钮可以跳到这张图的时间点。
+- **手动补一张**　选 PNG，图片宽度设为 `1280px`。拖动底部时间轴到约 `0:07.25`，点「截取当前帧」，再从左侧下载新加的帆船图。也可以在时间轴上右键直接补截。
+- **换格式或尺寸**　新设置只影响之后截取的图片。网页版可以先清空左侧截图列表，再点「自动截取」重新生成。图片宽度可选 480–3840 px，JPG 还可以调质量。
+
+只想临时存一张图时，在「场景变化」的时间轴上右键即可直接保存该位置的画面。
+
+## 网页版的文件保存在哪里
+
+- **单个文件**由浏览器直接下载。批量导出时，选择一个可写入的位置，G · Cut 会在里面新建子文件夹。如果页面显示「逐个下载文件」，依次点文件名保存。
+- **下载记录**保存在当前浏览器里，只记录文件名和时间。刷新页面、换视频或清空工作区之前，请先保存需要的截图和片段。
+- **分享**只复制工具网址。要分享剪好的片段，请发送导出的文件。
+
+建议先试 H.264 编码的 MP4。首次导出片段或准备兼容预览时，网页会加载视频处理组件。遇到长视频导出失败，可以缩短片段、降低输出宽度，或使用桌面版。
+
+## 使用桌面版
+
+桌面版支持 macOS 11 及以上版本，需要 FFmpeg 和 ffprobe。使用 Homebrew 可运行 `brew install ffmpeg`。已有 `GifCut.app` 时直接打开，或按下方步骤从源码构建。
+
+1. 拖入视频或点「选择视频」。支持 MP4、MOV、M4V、MKV、WebM 和 AVI。部分编码需要先生成 H.264 预览，之后可复用缓存。分镜检测、截图和导出读取原片。
+2. 在输出目录旁点「选择」，指定保存位置。视频按上述步骤导出。进入「关键帧」后，截图会直接写入目录，点「打开目录」可在 Finder 查看。
+
+> **注意**　桌面版的截图列表中，垃圾桶会删除对应的磁盘文件，「清空」会删除列表中所有截图文件。网页版移除列表项不会删除已经下载的文件。
+
+首次使用时，桌面版默认勾选 GIF，网页版默认勾选 MP4。两端会分别记住上次的模式和导出设置。无声素材导出 MP4 时，可取消「包含音频」。如果 FFmpeg 报路径错误，可以换用不含特殊字符的简短路径重试。
+
+## 从源码运行
+
+在仓库根目录执行以下命令。网页版开发使用 Node.js 22 和 npm，无需安装系统 FFmpeg。
 
 ```bash
-# 装依赖
-npm install
-# 装 Rust toolchain（已有则跳过）
-brew install rust
-# dev 启动（带 hot reload）
+npm ci
+npm run dev
+```
+
+在浏览器打开 <http://127.0.0.1:5173/>。构建和本地预览可执行以下命令。
+
+```bash
+npm run build
+npm run preview
+```
+
+开发和构建前，脚本会自动准备浏览器编码组件。部署时使用完整的 `dist/` 目录，包括 `gcut-codec-*/`。第三方组件说明见 [codec-licenses.txt](public/codec-licenses.txt)。
+
+<details>
+<summary>macOS 开发、打包和测试</summary>
+
+准备好 Xcode 命令行工具、Rust、FFmpeg，并先在仓库根目录执行 `npm ci`。可按需运行以下命令。
+
+```bash
+# 用 Homebrew 安装缺少的工具
+brew install rust ffmpeg
+
+# 启动桌面版开发窗口
 npm run desktop
-# 构建 .app
+
+# 分别构建应用和磁盘映像
 npm run tauri -- build --bundles app
-# 构建 .dmg（可分发）
 npm run tauri -- build --bundles dmg
+
+# 使用示例片运行包含 FFmpeg 在内的全部 Rust 测试
+GIFCUT_PREVIEW_TEST_SOURCE="$PWD/docs/examples/voyage.mp4" \
+  cargo test --manifest-path src-tauri/Cargo.toml -- --include-ignored
 ```
 
-产物路径：`src-tauri/target/release/bundle/macos/G · Cut.app` (或 `dmg/`)
+应用位于 `src-tauri/target/release/bundle/macos/GifCut.app`，磁盘映像位于同级的 `dmg/` 目录。
 
-## 目录结构
+- FFmpeg 和 ffprobe 优先读取 `GIFCUT_FFMPEG`、`GIFCUT_FFPROBE` 指定的可执行文件，再查找 `/opt/homebrew/bin`、`/usr/local/bin`、`/usr/bin` 和系统 PATH。
+- 桌面版默认把导出历史写入 `~/Documents/Gcut-history.jsonl`，其中包含原片和输出文件路径。可用 `GCUT_HISTORY_PATH` 更改位置。
 
-```
-切动/
-├── src/                       前端 React
-│   ├── VideoTool.tsx          主组件，按 mode 分发
-│   ├── components/
-│   │   ├── TopBar.tsx         顶部品牌 + 模式切换 + 选择/清空
-│   │   ├── StatusBar.tsx
-│   │   ├── ExportPanel.tsx    导出参数面板（按 mode 切换布局）
-│   │   ├── ShotList.tsx       场景模式：左侧镜头列表
-│   │   ├── ShotEditor.tsx     场景模式：右侧编辑器（段循环预览 + Timeline）
-│   │   ├── Timeline.tsx       段时间轴（handle 拖起止 + scrub + 右键存帧）
-│   │   └── KeyframeWorkspace.tsx  关键帧模式：左截图列表 + 中完整播放 + 底完整时间轴
-│   ├── state/useVideoToolState.ts  单 useReducer + localStorage 持久化
-│   ├── lib/tauri.ts           前后端桥
-│   └── styles.css
-└── src-tauri/                 Rust 后端
-    ├── src/
-    │   ├── lib.rs             Tauri builder + command 注册
-    │   ├── commands/
-    │   │   ├── detect.rs            detect_video_shots
-    │   │   ├── export.rs            export_shot_segments (GIF/MP4)
-    │   │   └── export_images.rs     export_shot_images / save_single_frame / delete_captured_file
-    │   ├── ffmpeg/
-    │   │   ├── locate.rs            ffmpeg/ffprobe 路径解析
-    │   │   ├── probe.rs             ffprobe 元数据
-    │   │   ├── scene.rs             scene 切换检测
-    │   │   ├── keyframe.rs          scene + thumbnail 静帧选取
-    │   │   ├── thumb.rs             缩略图抽帧（含 thumbnail filter best frame）
-    │   │   ├── gif.rs               GIF 双 pass：临时 mp4 → palettegen → paletteuse
-    │   │   └── mp4.rs               libx264 + trim filter 抗黑帧
-    │   ├── types.rs                 serde 类型
-    │   └── error.rs
-    ├── tauri.conf.json
-    └── capabilities/default.json
-```
+</details>
 
-## 已知限制
+<details>
+<summary>源码导航与切点处理</summary>
 
-- 关键帧模式下中间预览的 `<video>` 用浏览器原生解码，部分 HEVC / H.265 在 Webview 里可能不能播（macOS Safari 一般可以）。后端走 ffmpeg 抽帧不受影响
-- 中文/特殊字符路径的视频文件部分情况下 ffmpeg 报错——尽量放在英文路径下
-- 视频本身的黑场无法自动跳过，需要手工调起止
+| 位置 | 用途 |
+| --- | --- |
+| [VideoTool.tsx](src/VideoTool.tsx) · [components](src/components) | 视频导入、镜头列表、时间轴、关键帧工作区和导出面板 |
+| [useVideoToolState.ts](src/state/useVideoToolState.ts) | 镜头选择、范围编辑和本地偏好设置 |
+| [webMedia.ts](src/lib/webMedia.ts) · [webExport.ts](src/lib/webExport.ts) · [webDownload.ts](src/lib/webDownload.ts) | 浏览器分镜、截图、片段编码和文件保存 |
+| [tauri.ts](src/lib/tauri.ts) · [commands](src-tauri/src/commands) | 前端调用和桌面命令 |
+| [ffmpeg](src-tauri/src/ffmpeg) | 桌面端的媒体探测、预览缓存、切点识别、截图与编码 |
+
+为减少切点处出现黑帧的情况，桌面版在切点前最多提前 5 秒开始软件解码，用 `trim` 精确截取片段，再用 `setpts` 重置时间戳。合并 MP4 时保留视频时间戳，减少 AAC 编码延迟对首帧的影响。原片本身有黑场或淡入时，可手动把开始时间往后移几帧。
+
+</details>
